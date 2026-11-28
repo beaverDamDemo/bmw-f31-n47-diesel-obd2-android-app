@@ -1,0 +1,458 @@
+package io.github.beaverdamdemo.dieselobd.ui
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothAdapter
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.beaverdamdemo.dieselobd.ConnState
+import io.github.beaverdamdemo.dieselobd.LiveValue
+import io.github.beaverdamdemo.dieselobd.ObdManager
+import io.github.beaverdamdemo.dieselobd.PidInfo
+import io.github.beaverdamdemo.dieselobd.PidState
+import io.github.beaverdamdemo.dieselobd.WarmupStatus
+import io.github.beaverdamdemo.dieselobd.obd.BluetoothClassicTransport
+import io.github.beaverdamdemo.dieselobd.obd.DemoTransport
+import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
+import io.github.beaverdamdemo.dieselobd.obd.Pids
+import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** One tile on the live screen. */
+private data class TileSpec(
+    val key: String,
+    val label: String,
+    val unit: String,
+    val decimals: Int,
+    val color: (Double) -> Color = { Color.White },
+)
+
+private fun tile(pid: io.github.beaverdamdemo.dieselobd.obd.Pid, color: (Double) -> Color = { Color.White }) =
+    TileSpec(pid.key, pid.label, pid.unit, pid.decimals, color)
+
+/**
+ * Everything the live screen may show, most important first. The first [TILE_COUNT] that the car
+ * actually answers become the big tiles, the next few go into the small line underneath.
+ */
+private val PRIORITY = listOf(
+    tile(Pids.RPM) { if (it > 4200) AppColors.Bad else if (it > 3500) AppColors.Warn else Color.White },
+    tile(Pids.SPEED),
+    tile(Pids.PEDAL),
+    TileSpec(DerivedKeys.BOOST, "Boost", "bar", 2),
+    tile(Pids.COOLANT) { if (it > 105) AppColors.Bad else if (it < 70) AppColors.Accent else Color.White },
+    tile(Pids.LOAD),
+    tile(Pids.MAF),
+    tile(Pids.RAIL),
+    tile(Pids.RAIL_CMD),
+    tile(Pids.INJ_QTY),
+    tile(Pids.BOOST_CMD),
+    tile(Pids.VGT_ACT),
+    tile(Pids.INJ_TIMING),
+    tile(Pids.TORQUE_ACT),
+    tile(Pids.IAT) { if (it > 60) AppColors.Warn else Color.White },
+    tile(Pids.FUEL_RATE),
+    tile(Pids.OIL) { if (it > 120) AppColors.Bad else if (it < 70) AppColors.Accent else Color.White },
+    tile(Pids.EGR_CMD),
+    tile(Pids.THROTTLE),
+    tile(Pids.EGT),
+    tile(Pids.DPF_TEMP),
+    tile(Pids.DPF_DP),
+    tile(Pids.CAC_TEMP),
+    tile(Pids.BOOST_ACT),
+    tile(Pids.VGT_CMD),
+    tile(Pids.FUEL_TEMP),
+    tile(Pids.TURBO_RPM),
+    TileSpec(DerivedKeys.VOLTAGE, "Batt", "V", 1),
+    tile(Pids.AMBIENT),
+)
+private const val TILE_COUNT = 12
+private const val EXTRA_COUNT = 6
+
+private fun isAvailable(key: String, info: Map<String, PidInfo>): Boolean {
+    if (info.isEmpty()) return true // Not scanned yet: show the defaults.
+    if (key == DerivedKeys.VOLTAGE) return true
+    if (key == DerivedKeys.BOOST) return info[Pids.MAP.key]?.state == PidState.WORKING
+    return info[key]?.state == PidState.WORKING
+}
+
+/** Splits the priority list into (big tiles, small extras) using what the car answers. */
+private fun chooseTiles(info: Map<String, PidInfo>): Pair<List<TileSpec>, List<TileSpec>> {
+    if (info.isEmpty()) return PRIORITY.take(TILE_COUNT) to PRIORITY.drop(TILE_COUNT).take(EXTRA_COUNT)
+    val avail = PRIORITY.filter { isAvailable(it.key, info) }
+    // Battery voltage always goes into the small line, never takes a big tile.
+    val big = avail.filter { it.key != DerivedKeys.VOLTAGE }.take(TILE_COUNT)
+    val extras = avail.filter { it !in big }.take(EXTRA_COUNT)
+    return big to extras
+}
+
+@Composable
+fun LiveScreen() {
+    val conn by ObdManager.connection.collectAsStateWithLifecycle()
+    val live by ObdManager.live.collectAsStateWithLifecycle()
+    val hz by ObdManager.pollHz.collectAsStateWithLifecycle()
+    val rec by ObdManager.recording.collectAsStateWithLifecycle()
+    val gps by ObdManager.gps.collectAsStateWithLifecycle()
+    val pidInfo by ObdManager.pidInfo.collectAsStateWithLifecycle()
+    val warmup by ObdManager.warmup.collectAsStateWithLifecycle()
+    val (tiles, extras) = remember(pidInfo) { chooseTiles(pidInfo) }
+    val btOn by ObdManager.bluetoothOn.collectAsStateWithLifecycle()
+    val retryAt by ObdManager.autoRetryAt.collectAsStateWithLifecycle()
+    var showPicker by remember { mutableStateOf(false) }
+    var infoKey by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    // Connect button: last adapter directly, picker only when there is none.
+    fun connectOrPick() {
+        if (!ObdManager.connectLast()) showPicker = true
+    }
+    val enableBt = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        ObdManager.refreshBluetoothState()
+        scope.launch {
+            // The adapter needs a moment to come up after the user allowed it.
+            val on = withTimeoutOrNull(5000) { ObdManager.bluetoothOn.first { it } } ?: false
+            if (on) connectOrPick()
+        }
+    }
+    fun onConnect() {
+        when {
+            !ObdManager.hasBluetoothPermission() -> showPicker = true // Explains the missing permission.
+            !btOn -> runCatching { enableBt.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+                .onFailure { showPicker = true }
+            else -> connectOrPick()
+        }
+    }
+
+    // Tick once a second so "stale" values and the recording timer update.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(500)
+            now = System.currentTimeMillis()
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp)) {
+        val retryInS = retryAt?.let { ((it - now + 999) / 1000).coerceAtLeast(0) }
+        StatusBar(conn.state, conn.device, conn.message, conn.protocol, hz, gps.enabled, gps.hasFix, gps.accuracyM, btOn, retryInS)
+        Spacer(Modifier.height(4.dp))
+
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            // 12 tiles: 2 x 6 in portrait, 4 x 3 in landscape.
+            val cols = if (maxWidth > maxHeight) 4 else 2
+            val rows = (tiles.size.coerceAtLeast(1) + cols - 1) / cols
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (r in 0 until rows) {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (c in 0 until cols) {
+                            val spec = tiles.getOrNull(r * cols + c)
+                            Box(Modifier.weight(1f).fillMaxSize()) {
+                                if (spec != null) {
+                                    ValueTile(spec, live[spec.key], now, isAvailable(spec.key, pidInfo)) { infoKey = spec.key }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        ExtrasLine(extras, live, now, warmupText(warmup, now, conn.state == ConnState.CONNECTED)) { infoKey = it }
+        Spacer(Modifier.height(4.dp))
+
+        // Controls
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            when (conn.state) {
+                ConnState.CONNECTED ->
+                    OutlinedButton(onClick = { ObdManager.disconnect() }) { Text("Disconnect") }
+                ConnState.CONNECTING ->
+                    OutlinedButton(onClick = { ObdManager.disconnect() }) { Text("Cancel") }
+                else -> {
+                    Button(onClick = { onConnect() }) { Text("Connect") }
+                    // Switch adapter / demo mode.
+                    OutlinedButton(
+                        onClick = { showPicker = true },
+                        contentPadding = ButtonDefaults.TextButtonContentPadding,
+                    ) { Text("⋯") }
+                }
+            }
+            val recording = rec
+            if (recording == null) {
+                Button(
+                    onClick = { ObdManager.startRecording() },
+                    enabled = conn.state == ConnState.CONNECTED,
+                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Rec, contentColor = Color.White),
+                    modifier = Modifier.weight(1f),
+                ) { Text("●  START RECORDING", fontWeight = FontWeight.Bold) }
+            } else {
+                val s = ((now - recording.startMs) / 1000).coerceAtLeast(0)
+                Button(
+                    onClick = { ObdManager.stopRecording() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = AppColors.Rec),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        "■  STOP  %d:%02d  •  %.1f km  •  %d".format(s / 60, s % 60, recording.distanceKm, recording.samples),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+
+    infoKey?.let { ValueInfoDialog(it) { infoKey = null } }
+
+    if (showPicker) {
+        DevicePickerDialog(onDismiss = { showPicker = false }, btOn = btOn, onEnableBluetooth = {
+            runCatching { enableBt.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+        })
+    }
+}
+
+@Composable
+private fun StatusBar(
+    state: ConnState, device: String, message: String, protocol: String, hz: Double,
+    gpsEnabled: Boolean, gpsFix: Boolean, gpsAcc: Float?, btOn: Boolean, retryInS: Long?,
+) {
+    val (dot, label) = when (state) {
+        ConnState.CONNECTED -> AppColors.Good to "Connected"
+        ConnState.CONNECTING -> AppColors.Warn to message
+        ConnState.ERROR -> AppColors.Bad to (message + if (retryInS != null) " – retrying in ${retryInS}s" else "")
+        ConnState.DISCONNECTED -> AppColors.Dim to if (btOn) "Not connected" else "Bluetooth is off – tap Connect"
+    }
+    Column(Modifier.fillMaxWidth().background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(dot, CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            val gpsText = when {
+                !gpsEnabled -> "GPS off"
+                !gpsFix -> "GPS…"
+                else -> "GPS ±${gpsAcc?.toInt() ?: "?"}m"
+            }
+            Text(gpsText, fontSize = 12.sp, color = if (gpsFix) AppColors.Good else AppColors.Dim)
+        }
+        if (state == ConnState.CONNECTED || state == ConnState.CONNECTING) {
+            Text(
+                listOf(device, protocol, if (hz > 0) "%.1f Hz".format(hz) else "").filter { it.isNotEmpty() }.joinToString("  •  "),
+                fontSize = 11.sp, color = AppColors.Dim, maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ValueTile(spec: TileSpec, v: LiveValue?, now: Long, supported: Boolean, onClick: () -> Unit) {
+    val stale = v == null || now - v.timeMs > Pids.maxAgeMs(spec.key)
+    val text = when {
+        !supported -> "n/a"
+        v == null -> "—"
+        else -> "%.${spec.decimals}f".format(v.value)
+    }
+    val color = when {
+        v == null || !supported -> AppColors.Dim
+        stale -> AppColors.Dim
+        else -> spec.color(v.value)
+    }
+    val density = LocalDensity.current
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(AppColors.TileBg, RoundedCornerShape(6.dp)).clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        // Value font fills the tile: limited by height (minus the label line) and by width
+        // (reserve room for 4 digits so the size doesn't jump as values change, plus the unit).
+        val labelH = 14.dp
+        val unitW = (spec.unit.length * 8 + 8).dp
+        val chars = maxOf(text.length, 4)
+        val byHeight = (maxHeight - labelH) * 0.92f
+        val byWidth = (maxWidth - unitW) / (chars * 0.62f)
+        val valueSp = with(density) { minOf(byHeight, byWidth).coerceIn(14.dp, 120.dp).toSp() }
+
+        Text(
+            spec.label.uppercase(), fontSize = 11.sp, lineHeight = 12.sp, color = AppColors.Dim,
+            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.TopStart),
+        )
+        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.align(Alignment.BottomStart)) {
+            Text(
+                text, fontSize = valueSp, lineHeight = valueSp, fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace, color = color, maxLines = 1, softWrap = false,
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(spec.unit, fontSize = 11.sp, lineHeight = 12.sp, color = AppColors.Dim, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun warmupText(w: WarmupStatus, now: Long, connected: Boolean): String? {
+    if (!connected && w.warmAfterS == null) return null
+    fun mmss(s: Long) = "%d:%02d".format(s / 60, s % 60)
+    val t = when {
+        w.warmAfterS != null -> "Warm(88°C) after ${mmss(w.warmAfterS)}"
+        w.alreadyWarm -> "Warm(88°C) at connect"
+        w.startMs != null -> "Warm-up ${mmss(((now - w.startMs) / 1000).coerceAtLeast(0))}"
+        else -> return null
+    }
+    return t.replace(' ', '\u00A0')
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExtrasLine(
+    extras: List<TileSpec>, live: Map<String, LiveValue>, now: Long, warmup: String?, onInfo: (String) -> Unit,
+) {
+    // key to text
+    val parts: List<Pair<String, String>> = listOfNotNull(warmup?.let { ValueDocs.WARMUP_KEY to it }) + extras.mapNotNull { spec ->
+        val v = live[spec.key] ?: return@mapNotNull null
+        if (now - v.timeMs > 10_000) return@mapNotNull null
+        // Non-breaking spaces keep each item on one line when the row wraps.
+        spec.key to ("${spec.label} " + "%.${spec.decimals}f".format(v.value) + spec.unit).replace(' ', ' ')
+    }
+    FlowRow(
+        Modifier.fillMaxWidth().background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+        maxLines = 2,
+    ) {
+        if (parts.isEmpty()) Text(" ", fontSize = 13.sp, modifier = Modifier.padding(4.dp))
+        for ((key, text) in parts) {
+            Text(
+                text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFCFD8DC),
+                modifier = Modifier.clickable { onInfo(key) }.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------------ device picker
+
+private data class DeviceEntry(val name: String, val address: String?, val device: BluetoothDevice?)
+
+@SuppressLint("MissingPermission")
+private fun bondedDevices(context: Context): List<DeviceEntry>? {
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return null
+    val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return emptyList()
+    if (!adapter.isEnabled) return emptyList()
+    return adapter.bondedDevices.orEmpty()
+        .map { DeviceEntry(it.name ?: it.address, it.address, it) }
+        // Put likely OBD adapters first.
+        .sortedByDescending { e -> listOf("OBD", "ELM", "V-LINK", "VLINK", "ICAR", "VGATE", "KONNWEI").any { e.name.uppercase().contains(it) } }
+}
+
+@Composable
+private fun DevicePickerDialog(onDismiss: () -> Unit, btOn: Boolean, onEnableBluetooth: () -> Unit) {
+    val context = LocalContext.current
+    val devices = remember(btOn) { bondedDevices(context) }
+    val last = remember { ObdManager.lastDeviceAddress }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose adapter") },
+        text = {
+            Column {
+                when {
+                    devices == null -> Text(
+                        "Bluetooth permission not granted. Allow \"Nearby devices\" for this app in Android settings.",
+                        color = AppColors.Warn,
+                    )
+                    !btOn -> Button(onClick = onEnableBluetooth, modifier = Modifier.fillMaxWidth()) {
+                        Text("Turn on Bluetooth")
+                    }
+                    devices.isEmpty() -> Text(
+                        "No paired devices. Pair the ELM327 in Android Bluetooth settings first – PIN is usually 1234 or 0000.",
+                        color = AppColors.Warn,
+                    )
+                }
+                if (btOn && devices != null) {
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                    }) { Text("Pair a new adapter…") }
+                }
+                LazyColumn(Modifier.fillMaxWidth().height(320.dp)) {
+                    items(devices.orEmpty()) { d ->
+                        Column(
+                            Modifier.fillMaxWidth().clickable {
+                                d.address?.let { ObdManager.rememberDevice(it, d.name) }
+                                d.device?.let { ObdManager.connect(BluetoothClassicTransport(it)) }
+                                onDismiss()
+                            }.padding(vertical = 10.dp)
+                        ) {
+                            Text(d.name + if (d.address == last) "   (last used)" else "", fontWeight = FontWeight.Bold)
+                            Text(d.address.orEmpty(), fontSize = 12.sp, color = AppColors.Dim)
+                        }
+                        HorizontalDivider()
+                    }
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth().clickable {
+                                ObdManager.connect(DemoTransport())
+                                onDismiss()
+                            }.padding(vertical = 10.dp)
+                        ) {
+                            Text("Demo mode (simulated car)", fontWeight = FontWeight.Bold, color = AppColors.Accent)
+                            Text("Try the app without a car", fontSize = 12.sp, color = AppColors.Dim)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

@@ -1,0 +1,190 @@
+package io.github.beaverdamdemo.dieselobd
+
+import io.github.beaverdamdemo.dieselobd.obd.DemoTransport
+import io.github.beaverdamdemo.dieselobd.obd.Diagnostics
+import io.github.beaverdamdemo.dieselobd.obd.Elm327
+import io.github.beaverdamdemo.dieselobd.obd.ObdParser
+import io.github.beaverdamdemo.dieselobd.obd.Pids
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ObdParserTest {
+
+    private fun lines(raw: String, cmd: String = "") = ObdParser.cleanLines(raw, cmd)
+
+    @Test fun rpm() {
+        assertEquals(1726.0, ObdParser.decodePid(lines("410C1AF8\r\r"), Pids.RPM)!!, 0.01)
+    }
+
+    @Test fun rpmWithSpacesAndEcho() {
+        assertEquals(1726.0, ObdParser.decodePid(lines("010C\r41 0C 1A F8\r\r", "010C"), Pids.RPM)!!, 0.01)
+    }
+
+    @Test fun searchingIsIgnored() {
+        assertEquals(50.0, ObdParser.decodePid(lines("SEARCHING...\r410D32\r"), Pids.SPEED)!!, 0.01)
+    }
+
+    @Test fun noData() {
+        val l = lines("NO DATA\r")
+        assertTrue(ObdParser.isError(l))
+        assertNull(ObdParser.decodePid(l, Pids.RPM))
+    }
+
+    @Test fun wrongPidIsRejected() {
+        assertNull(ObdParser.decodePid(lines("410D32"), Pids.RPM))
+    }
+
+    @Test fun coolantAndPedal() {
+        assertEquals(90.0, ObdParser.decodePid(lines("410582"), Pids.COOLANT)!!, 0.01)
+        assertEquals(100.0, ObdParser.decodePid(lines("4149FF"), Pids.PEDAL)!!, 0.01)
+    }
+
+    @Test fun railPressureInBar() {
+        // 15000 * 10 kPa = 150 MPa = 1500 bar
+        assertEquals(1500.0, ObdParser.decodePid(lines("41233A98"), Pids.RAIL)!!, 0.01)
+    }
+
+    @Test fun supportedBitmap() {
+        // BE1FA813: classic example → 01,03,04,05,06,07,0C,0D,0E,0F,10,11,13,15,1C,1F,20
+        val s = ObdParser.parseSupported(lines("4100BE1FA813"), 0x00)
+        assertEquals(setOf(0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x13, 0x15, 0x1C, 0x1F, 0x20), s)
+    }
+
+    @Test fun dtcDecode() {
+        assertEquals("P0401", ObdParser.decodeDtc(0x04, 0x01))
+        assertEquals("P2463", ObdParser.decodeDtc(0x24, 0x63))
+        assertEquals("C0035", ObdParser.decodeDtc(0x40, 0x35))
+        assertEquals("U0100", ObdParser.decodeDtc(0xC1, 0x00))
+        assertEquals("P242F", ObdParser.decodeDtc(0x24, 0x2F))
+    }
+
+    @Test fun dtcsCanSingleFrame() {
+        assertEquals(listOf("P0401", "P2463"), ObdParser.parseDtcs(lines("430204012463"), 0x03, isCan = true))
+    }
+
+    @Test fun dtcsCanNone() {
+        assertEquals(emptyList<String>(), ObdParser.parseDtcs(lines("4300"), 0x03, isCan = true))
+    }
+
+    @Test fun dtcsCanMultiFrame() {
+        val raw = "00A\r0:430401330134\r1:01350136000000\r"
+        assertEquals(listOf("P0133", "P0134", "P0135", "P0136"), ObdParser.parseDtcs(lines(raw), 0x03, isCan = true))
+    }
+
+    @Test fun dtcsNonCan() {
+        assertEquals(listOf("P0133", "P0401"), ObdParser.parseDtcs(lines("430133040100 00"), 0x03, isCan = false))
+    }
+
+    @Test fun monitorStatus() {
+        val m = ObdParser.parseMonitorStatus(lines("41018207E500"))!!
+        assertTrue(m.milOn)
+        assertEquals(2, m.dtcCount)
+    }
+
+    @Test fun voltage() {
+        assertEquals(12.6, ObdParser.parseVoltage(lines("12.6V"))!!, 0.001)
+    }
+
+    /** Runs the real ELM327 init + polling + diagnostics code against the simulated car. */
+    @Test fun endToEndWithDemoCar() = runBlocking {
+        val transport = DemoTransport()
+        transport.connect()
+        val elm = Elm327(transport)
+        elm.start(this)
+        try {
+            elm.initialize { }
+            assertTrue(elm.isCan)
+            assertTrue(elm.useResponseCount)
+            assertTrue(0x0C in elm.supportedPids)
+            assertTrue(0x5E in elm.supportedPids) // from the 0140 bitmap
+            assertFalse(0x31 in elm.supportedPids)
+
+            val rpm = elm.readPid(Pids.RPM)
+            assertNotNull(rpm)
+            assertTrue(rpm!! >= 800.0)
+            assertNotNull(elm.readVoltage())
+            assertNotNull(elm.readPid(Pids.FUEL_RATE))
+
+            val diag = Diagnostics(elm)
+            val report = diag.readCodes()
+            assertEquals(true, report.milOn)
+            assertEquals(listOf("P0401", "P2463"), report.stored)
+            assertEquals(listOf("P0299"), report.pending)
+            val ff = diag.readFreezeFrame()
+            assertEquals("P0401", ff.first().value)
+            assertTrue(diag.clearCodes())
+            assertEquals(emptyList<String>(), diag.readCodes().stored)
+        } finally {
+            elm.close()
+        }
+    }
+
+    @Test fun multiSensorPidNeedsSupportBit() {
+        // 0x7C DPF temp: A=01 (sensor 1 present), B-C = 0x1194 = 4500 -> 450.0 - 40 = 410 °C
+        assertEquals(410.0, ObdParser.decodePid(lines("417C0111940000"), Pids.DPF_TEMP)!!, 0.01)
+        // Same answer with the sensor-present bit cleared -> no value.
+        assertNull(ObdParser.decodePid(lines("417C0011940000"), Pids.DPF_TEMP))
+    }
+
+    @Test fun extendedPidFormulas() {
+        assertEquals(2.0, ObdParser.decodePid(lines("415D6A00"), Pids.INJ_TIMING)!!, 0.01) // 27136/128-210
+        assertEquals(35.0, ObdParser.decodePid(lines("4162A0"), Pids.TORQUE_ACT)!!, 0.01)
+        assertEquals(123456.7, ObdParser.decodePid(lines("41A60012D687"), Pids.ODOMETER)!!, 0.01)
+    }
+
+    @Test fun probeSeparatesWorkingFromMissing() = runBlocking {
+        val transport = DemoTransport()
+        transport.connect()
+        val elm = Elm327(transport)
+        elm.start(this)
+        try {
+            elm.initialize { }
+            assertTrue(0x7C in elm.supportedPids) // from the 0160 bitmap
+            val (rpm, _) = elm.probePid(Pids.RPM)
+            assertNotNull(rpm)
+            val (dpf, _) = elm.probePid(Pids.DPF_TEMP)
+            assertNotNull(dpf)
+            val (odo, raw) = elm.probePid(Pids.ODOMETER)
+            assertNull(odo)
+            assertTrue(raw.contains("NO DATA"))
+            // A full scan of the catalog must be quick (no timeouts on NO DATA answers).
+            val t0 = System.currentTimeMillis()
+            val working = Pids.ALL.count { elm.probePid(it).first != null }
+            val ms = System.currentTimeMillis() - t0
+            println("scan: $working/${Pids.ALL.size} working in $ms ms")
+            assertTrue("scan took $ms ms", ms < Pids.ALL.size * 200L)
+            // All catalog keys are unique (they are DB columns).
+            assertEquals(Pids.ALL.size, Pids.ALL.map { it.key }.toSet().size)
+        } finally {
+            elm.close()
+        }
+    }
+
+    @Test fun pressuresAreInBar() {
+        assertEquals(1.60, ObdParser.decodePid(lines("410BA0"), Pids.MAP)!!, 0.001)   // 160 kPa
+        assertEquals(0.98, ObdParser.decodePid(lines("413362"), Pids.BARO)!!, 0.001)  // 98 kPa
+        // 0x70: A=02 (actual boost present), D-E = 0x1400 = 5120/32 = 160 kPa
+        assertEquals(1.60, ObdParser.decodePid(lines("41700200001400"), Pids.BOOST_ACT)!!, 0.001)
+        assertEquals("bar", Pids.MAP.unit)
+        assertTrue(Pids.ALL.none { it.unit == "kPa" })
+    }
+
+    @Test fun railAndTurboFromSharedPids() {
+        // 016D: bits 0-2 present; target 0x2EE0 = 12000 -> 1200 bar, actual 0x2D50 = 11600 -> 1160 bar, fuel 70-40 = 30 °C
+        val rail = lines("416D072EE02D5046")
+        assertEquals(1200.0, ObdParser.decodePid(rail, Pids.RAIL_CMD)!!, 0.01)
+        assertEquals(1160.0, ObdParser.decodePid(rail, Pids.RAIL_ACT)!!, 0.01)
+        assertEquals(30.0, ObdParser.decodePid(rail, Pids.FUEL_TEMP)!!, 0.01)
+        // 0171: target 0x80 = 50.2 %, actual not present (bit 1 clear) -> null
+        val vgt = lines("4171018000")
+        assertEquals(50.2, ObdParser.decodePid(vgt, Pids.VGT_CMD)!!, 0.1)
+        assertNull(ObdParser.decodePid(vgt, Pids.VGT_ACT))
+        // 01A2: 0x0320 = 800/32 = 25 mg/stroke
+        assertEquals(25.0, ObdParser.decodePid(lines("41A20320"), Pids.INJ_QTY)!!, 0.01)
+    }
+}

@@ -1,0 +1,810 @@
+package io.github.beaverdamdemo.dieselobd
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.ContextCompat
+import io.github.beaverdamdemo.dieselobd.data.RideDatabase
+import io.github.beaverdamdemo.dieselobd.obd.BluetoothClassicTransport
+import io.github.beaverdamdemo.dieselobd.data.Sample
+import io.github.beaverdamdemo.dieselobd.debug.DebugLog
+import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
+import io.github.beaverdamdemo.dieselobd.obd.Diagnostics
+import io.github.beaverdamdemo.dieselobd.obd.Elm327
+import io.github.beaverdamdemo.dieselobd.obd.ObdDisconnectedException
+import io.github.beaverdamdemo.dieselobd.obd.ObdException
+import io.github.beaverdamdemo.dieselobd.obd.ObdParser
+import io.github.beaverdamdemo.dieselobd.obd.ObdTransport
+import io.github.beaverdamdemo.dieselobd.obd.Pids
+import io.github.beaverdamdemo.dieselobd.service.ObdService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+
+enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
+
+data class ConnectionStatus(
+    val state: ConnState = ConnState.DISCONNECTED,
+    val device: String = "",
+    val message: String = "Not connected",
+    val protocol: String = "",
+    val elmVersion: String = "",
+    val fastMode: Boolean = false,
+    val supportedPids: Set<Int> = emptySet(),
+    /** True while trying to get a dropped link back (recording keeps running meanwhile). */
+    val reconnecting: Boolean = false,
+)
+
+data class LiveValue(val value: Double, val timeMs: Long)
+
+/**
+ * Engine warm-up: time from engine start until coolant reaches [ObdManager.WARM_COOLANT_C].
+ * [startMs] is wall-clock engine start (from the engine run-time PID if the car has it,
+ * otherwise the first cold coolant reading). [warmAfterS] is set once warm.
+ */
+data class WarmupStatus(
+    val startMs: Long? = null,
+    val warmAfterS: Long? = null,
+    val alreadyWarm: Boolean = false,
+)
+
+enum class PidState {
+    /** Not checked yet (not connected since the app started). */
+    UNKNOWN,
+    /** The car answered with a valid value. */
+    WORKING,
+    /** The car says it supports the PID, but gave no usable answer. */
+    NO_DATA,
+    /** Not in the car's supported-PID list and no answer when asked anyway. */
+    NOT_SUPPORTED,
+}
+
+/** Result of probing one PID; [detail] is the raw adapter answer for non-working ones. */
+data class PidInfo(val state: PidState, val detail: String = "")
+
+data class RecordingStatus(
+    val rideId: Long,
+    val startMs: Long,
+    val samples: Int,
+    val distanceKm: Double,
+)
+
+data class GpsStatus(
+    val enabled: Boolean = false,
+    val hasFix: Boolean = false,
+    val accuracyM: Float? = null,
+    val lat: Double? = null,
+    val lon: Double? = null,
+)
+
+/**
+ * App-wide singleton that owns the adapter connection, the polling loop, ride recording and GPS.
+ * The UI only observes its StateFlows and calls its functions; [ObdService] keeps the process
+ * alive (foreground notification) while connected.
+ */
+@SuppressLint("StaticFieldLeak") // Holds the application context only.
+object ObdManager {
+    private const val TAG = "ObdManager"
+    const val RECORD_INTERVAL_MS = 500L // 2 samples per second
+    const val WARM_COOLANT_C = 88.0
+    private const val PREFS = "f31obd"
+    private const val PREF_LAST_DEVICE = "last_device"
+    private const val PREF_LAST_DEVICE_NAME = "last_device_name"
+    private const val PREF_AUTO_CONNECT = "auto_connect"
+
+    /** In-session reconnect attempts after the link drops, before the session (and ride) ends. */
+    private const val RECONNECT_TRIES = 5
+    /** Automatic connect attempts while the app is open, before giving up until next open. */
+    private const val AUTO_TRIES = 6
+    private val AUTO_BACKOFF_MS = longArrayOf(3_000, 5_000, 10_000, 20_000, 30_000)
+
+    private lateinit var app: Context
+    lateinit var db: RideDatabase
+        private set
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _connection = MutableStateFlow(ConnectionStatus())
+    val connection: StateFlow<ConnectionStatus> = _connection.asStateFlow()
+
+    private val _live = MutableStateFlow<Map<String, LiveValue>>(emptyMap())
+    val live: StateFlow<Map<String, LiveValue>> = _live.asStateFlow()
+
+    /** Full polling cycles (all fast PIDs) per second. */
+    private val _pollHz = MutableStateFlow(0.0)
+    val pollHz: StateFlow<Double> = _pollHz.asStateFlow()
+
+    private val _recording = MutableStateFlow<RecordingStatus?>(null)
+    val recording: StateFlow<RecordingStatus?> = _recording.asStateFlow()
+
+    private val _gps = MutableStateFlow(GpsStatus())
+    val gps: StateFlow<GpsStatus> = _gps.asStateFlow()
+
+    /** Incremented whenever the rides table changes, so lists can refresh. */
+    private val _ridesVersion = MutableStateFlow(0)
+    val ridesVersion: StateFlow<Int> = _ridesVersion.asStateFlow()
+
+    /** Which PIDs this car answers, by PID key. Filled by the probe right after connecting. */
+    private val _pidInfo = MutableStateFlow<Map<String, PidInfo>>(emptyMap())
+    val pidInfo: StateFlow<Map<String, PidInfo>> = _pidInfo.asStateFlow()
+
+    private val _warmup = MutableStateFlow(WarmupStatus())
+    val warmup: StateFlow<WarmupStatus> = _warmup.asStateFlow()
+
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
+
+    private val _terminal = MutableStateFlow<List<String>>(emptyList())
+    val terminal: StateFlow<List<String>> = _terminal.asStateFlow()
+
+    private val _autoConnect = MutableStateFlow(true)
+    /** Connect to the last used adapter automatically while the app is open. */
+    val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
+
+    private val _bluetoothOn = MutableStateFlow(false)
+    val bluetoothOn: StateFlow<Boolean> = _bluetoothOn.asStateFlow()
+
+    /** Wall-clock time of the next automatic connect attempt, or null if none is scheduled. */
+    private val _autoRetryAt = MutableStateFlow<Long?>(null)
+    val autoRetryAt: StateFlow<Long?> = _autoRetryAt.asStateFlow()
+
+    /** Set when the user pressed Disconnect/Cancel; auto-connect stays quiet until they connect again. */
+    private val _userStopped = MutableStateFlow(false)
+    val userStopped: StateFlow<Boolean> = _userStopped.asStateFlow()
+
+    private var autoJob: Job? = null
+    @Volatile private var autoFailures = 0
+    @Volatile private var currentTransport: ObdTransport? = null
+
+    /** The "turn on Bluetooth?" prompt is shown at most once each time the app comes to the front. */
+    var askedToEnableBluetooth = false
+
+    /** When true, every polling command is also written to the terminal log (debugging). */
+    @Volatile var logPollingTraffic = false
+
+    private var elm: Elm327? = null
+    private var sessionJob: Job? = null
+    private var recordJob: Job? = null
+    private val pausePolling = AtomicInteger(0)
+
+    @Volatile private var lastLocation: Location? = null
+    private var locationListener: LocationListener? = null
+
+    fun init(context: Context) {
+        app = context.applicationContext
+        db = RideDatabase(app)
+        scope.launch(Dispatchers.IO) { runCatching { db.repairUnfinishedRides() } }
+        _autoConnect.value = prefs().getBoolean(PREF_AUTO_CONNECT, true)
+        refreshBluetoothState()
+        ContextCompat.registerReceiver(
+            app,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = refreshBluetoothState()
+            },
+            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED, // System broadcasts are still delivered.
+        )
+    }
+
+    private fun prefs() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    val lastDeviceAddress: String? get() = prefs().getString(PREF_LAST_DEVICE, null)
+    val lastDeviceName: String? get() = prefs().getString(PREF_LAST_DEVICE_NAME, null)
+
+    fun rememberDevice(address: String, name: String) {
+        prefs().edit().putString(PREF_LAST_DEVICE, address).putString(PREF_LAST_DEVICE_NAME, name).apply()
+    }
+
+    fun setAutoConnect(on: Boolean) {
+        prefs().edit().putBoolean(PREF_AUTO_CONNECT, on).apply()
+        _autoConnect.value = on
+        if (on) autoFailures = 0
+    }
+
+    // ------------------------------------------------------------------ bluetooth / auto-connect
+
+    fun hasBluetoothPermission() =
+        ContextCompat.checkSelfPermission(app, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    private fun btAdapter(): BluetoothAdapter? = app.getSystemService(BluetoothManager::class.java)?.adapter
+
+    fun refreshBluetoothState() {
+        _bluetoothOn.value = runCatching { btAdapter()?.isEnabled == true }.getOrDefault(false)
+    }
+
+    /** The remembered adapter, if Bluetooth is on and it is still paired. */
+    @SuppressLint("MissingPermission")
+    fun lastDevice(): BluetoothDevice? {
+        val address = lastDeviceAddress ?: return null
+        if (!hasBluetoothPermission()) return null
+        val adapter = btAdapter()?.takeIf { it.isEnabled } ?: return null
+        return runCatching { adapter.bondedDevices.orEmpty().firstOrNull { it.address == address } }.getOrNull()
+    }
+
+    /** Connects to the remembered adapter. Returns false if there is none (caller shows the picker). */
+    fun connectLast(): Boolean {
+        val device = lastDevice() ?: return false
+        connect(BluetoothClassicTransport(device))
+        return true
+    }
+
+    /** Called from the activity's onStart/onStop: auto-connect only runs while the app is on screen. */
+    fun setAppVisible(visible: Boolean) {
+        autoJob?.cancel()
+        autoJob = null
+        _autoRetryAt.value = null
+        if (!visible) return
+        askedToEnableBluetooth = false
+        autoFailures = 0
+        refreshBluetoothState()
+        autoJob = scope.launch { autoConnectLoop() }
+    }
+
+    /** Re-evaluates auto-connect after permissions were granted. */
+    fun onPermissionsChanged() {
+        refreshBluetoothState()
+        if (autoJob != null) setAppVisible(true)
+    }
+
+    private suspend fun autoConnectLoop() {
+        while (currentCoroutineContext().isActive) {
+            // Wait until we're idle and allowed to try.
+            combine(_connection, _autoConnect, _userStopped, _bluetoothOn) { c, auto, stopped, bt ->
+                auto && !stopped && bt && (c.state == ConnState.DISCONNECTED || c.state == ConnState.ERROR)
+            }.first { it }
+            if (lastDeviceAddress == null) return // Never connected before: the user picks once.
+
+            val device = lastDevice() ?: return   // No permission or adapter unpaired.
+            connect(BluetoothClassicTransport(device), userInitiated = false)
+            val result = _connection.first { it.state != ConnState.CONNECTING }
+            if (result.state == ConnState.CONNECTED) {
+                autoFailures = 0
+                _connection.first { it.state == ConnState.DISCONNECTED || it.state == ConnState.ERROR }
+                delay(AUTO_BACKOFF_MS[0])
+                continue
+            }
+            if (result.state != ConnState.ERROR) continue
+
+            autoFailures++
+            if (autoFailures >= AUTO_TRIES) {
+                _connection.update { it.copy(message = it.message + " – tap Connect to try again") }
+                return
+            }
+            val wait = AUTO_BACKOFF_MS[minOf(autoFailures - 1, AUTO_BACKOFF_MS.size - 1)]
+            _autoRetryAt.value = System.currentTimeMillis() + wait
+            try {
+                delay(wait)
+            } finally {
+                _autoRetryAt.value = null
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ connection
+
+    /**
+     * Opens a session. [userInitiated] is false for automatic attempts; a manual connect also
+     * re-arms auto-connect after the user had pressed Disconnect.
+     */
+    fun connect(transport: ObdTransport, userInitiated: Boolean = true) {
+        if (_connection.value.state == ConnState.CONNECTING || _connection.value.state == ConnState.CONNECTED) return
+        if (userInitiated) {
+            _userStopped.value = false
+            autoFailures = 0
+        }
+        _autoRetryAt.value = null
+        sessionJob?.cancel()
+        currentTransport = transport
+        _warmup.value = WarmupStatus()
+        _connection.value = ConnectionStatus(ConnState.CONNECTING, transport.name, "Opening connection…")
+        DebugLog.event("Connect to ${transport.name} (${if (userInitiated) "user" else "auto"})")
+        DebugLog.startSetup()
+        startService()
+        startLocation()
+
+        sessionJob = scope.launch(Dispatchers.IO) {
+            var everConnected = false
+            var reconnects = 0
+            while (true) {
+                val e = Elm327(transport)
+                try {
+                    transport.connect()
+                    e.start(this)
+                    e.trafficListener = { cmd, resp ->
+                        DebugLog.traffic(cmd, resp)
+                        if (logPollingTraffic) appendTerminal("> $cmd", resp)
+                    }
+                    elm = e
+                    e.initialize { msg -> _connection.update { it.copy(message = msg) } }
+                    // Ask the car for every PID we know once; after a quick reconnect the
+                    // previous result is still valid.
+                    if (!everConnected) {
+                        if (loadCachedScan(transport.name)) DebugLog.event("PID scan: using the saved result for this adapter")
+                        else probeAll(e)
+                    }
+                    _connection.value = ConnectionStatus(
+                        state = ConnState.CONNECTED,
+                        device = transport.name,
+                        message = "Connected",
+                        protocol = e.protocolName,
+                        elmVersion = e.elmVersion,
+                        fastMode = e.useResponseCount,
+                        supportedPids = e.supportedPids,
+                    )
+                    DebugLog.setupDone()
+                    DebugLog.event(
+                        "Connected: ${e.elmVersion} / ${e.protocolName} / fast mode ${e.useResponseCount} / " +
+                            "${_pidInfo.value.count { it.value.state == PidState.WORKING }} working PIDs"
+                    )
+                    everConnected = true
+                    reconnects = 0
+                    pollLoop(e)
+                } catch (ce: CancellationException) {
+                    e.close()
+                    throw ce
+                } catch (ex: Exception) {
+                    ensureActive() // Disconnect() closed the socket under us: it already set the state.
+                    Log.w(TAG, "Session error", ex)
+                    DebugLog.event("Session error: ${ex.javaClass.simpleName}: ${ex.message}")
+                    elm = null
+                    e.close()
+                    // A dropped link (not "car stopped answering") gets a few quick retries so a
+                    // short Bluetooth hiccup doesn't end the ride.
+                    val linkLost = ex is ObdDisconnectedException || ex is IOException
+                    if (everConnected && linkLost && reconnects < RECONNECT_TRIES && _bluetoothOn.value) {
+                        reconnects++
+                        DebugLog.event("Reconnect attempt $reconnects/$RECONNECT_TRIES")
+                        DebugLog.startSetup()
+                        _live.value = emptyMap()
+                        _pollHz.value = 0.0
+                        _connection.update {
+                            it.copy(
+                                state = ConnState.CONNECTING,
+                                reconnecting = true,
+                                message = "Connection lost – reconnecting ($reconnects/$RECONNECT_TRIES)…",
+                            )
+                        }
+                        delay(2000)
+                        continue
+                    }
+                    val msg = when {
+                        ex is ObdDisconnectedException -> "Connection lost"
+                        !_bluetoothOn.value -> "Bluetooth is off"
+                        else -> ex.message ?: ex.javaClass.simpleName
+                    }
+                    endSession(ConnState.ERROR, msg)
+                    return@launch
+                }
+            }
+        }
+    }
+
+    fun disconnect() {
+        DebugLog.event("User pressed Disconnect/Cancel")
+        _userStopped.value = true
+        sessionJob?.cancel()
+        sessionJob = null
+        currentTransport?.close() // Aborts a Bluetooth connect() that is still blocking.
+        endSession(ConnState.DISCONNECTED, "Disconnected")
+    }
+
+    private fun endSession(state: ConnState, message: String) {
+        DebugLog.setupDone()
+        DebugLog.event("Session ended: $state – $message")
+        if (_recording.value != null) stopRecording()
+        elm?.close()
+        elm = null
+        currentTransport = null
+        _live.value = emptyMap()
+        _pollHz.value = 0.0
+        _connection.update { it.copy(state = state, message = message, reconnecting = false) }
+        stopLocation()
+        // The service watches the connection state and stops itself.
+    }
+
+    private fun working(key: String) = _pidInfo.value[key]?.state == PidState.WORKING
+
+    /** Tries every PID in the catalog and records which ones give real values. */
+    private suspend fun probeAll(e: Elm327) {
+        _scanning.value = true
+        try {
+            val out = LinkedHashMap<String, PidInfo>()
+            val fresh = HashMap<String, LiveValue>()
+            Pids.ALL.forEachIndexed { i, pid ->
+                _connection.update { it.copy(message = "Checking which data your car provides… ${i + 1}/${Pids.ALL.size}") }
+                val inBitmap = e.supportedPids.isEmpty() || pid.code in e.supportedPids
+                val (v, raw) = e.probePid(pid)
+                out[pid.key] = when {
+                    v != null -> PidInfo(PidState.WORKING, raw).also { fresh[pid.key] = LiveValue(v, System.currentTimeMillis()) }
+                    inBitmap -> PidInfo(PidState.NO_DATA, raw)
+                    else -> PidInfo(PidState.NOT_SUPPORTED, raw)
+                }
+            }
+            _pidInfo.value = out
+            _live.update { it + fresh }
+            _connection.value.device.takeIf { it.isNotEmpty() }?.let { saveScan(it, out) }
+        } finally {
+            _scanning.value = false
+        }
+    }
+
+    // The scan result is remembered per adapter, so the next connect skips the ~20 s scan.
+    private fun scanPrefKey(device: String) = "pid_scan_" + device
+
+    private fun saveScan(device: String, info: Map<String, PidInfo>) {
+        prefs().edit().putString(scanPrefKey(device), info.entries.joinToString(";") { "${it.key}=${it.value.state.name}" }).apply()
+    }
+
+    private fun loadCachedScan(device: String): Boolean {
+        val raw = prefs().getString(scanPrefKey(device), null) ?: return false
+        val cached = raw.split(';').mapNotNull { part ->
+            val (k, v) = part.split('=').takeIf { it.size == 2 } ?: return@mapNotNull null
+            val state = runCatching { PidState.valueOf(v) }.getOrNull() ?: return@mapNotNull null
+            k to PidInfo(state, if (state == PidState.WORKING) "" else "(from last scan)")
+        }.toMap()
+        // PIDs added to the app since that scan were never checked: do a full scan instead.
+        if (Pids.ALL.any { it.key !in cached }) return false
+        _pidInfo.value = cached
+        return true
+    }
+
+    private fun trackWarmup(coolant: Double) {
+        val w = _warmup.value
+        if (w.alreadyWarm || w.warmAfterS != null) return
+        val now = System.currentTimeMillis()
+        if (w.startMs == null) {
+            val runS = _live.value[Pids.RUN_TIME.key]?.value
+            _warmup.value = when {
+                // Engine was already running for a while when we connected.
+                coolant >= WARM_COOLANT_C && (runS == null || runS > 60) -> WarmupStatus(alreadyWarm = true)
+                // Engine start = now minus run time, if the car reports it.
+                else -> WarmupStatus(startMs = now - ((runS ?: 0.0) * 1000).toLong())
+            }
+            if (coolant < WARM_COOLANT_C) return
+        }
+        val start = _warmup.value.startMs ?: return
+        if (coolant >= WARM_COOLANT_C) _warmup.value = _warmup.value.copy(warmAfterS = (now - start) / 1000)
+    }
+
+    /**
+     * Checks whether the adapter can talk to the engine computer (DDE, address 0x12) with BMW's
+     * extended CAN addressing, which the BMW-only data (injector corrections, DPF…) needs.
+     * Every command and answer goes to the terminal log; the adapter is restored afterwards.
+     */
+    suspend fun bmwLinkTest(): String = withPollingPaused { e ->
+        val setup = listOf("ATH1", "ATSH6F1", "ATCEA12", "ATCRA612", "ATFCSH6F1", "ATFCSD1230000", "ATFCSM1")
+        val restore = listOf("ATFCSM0", "ATCRA", "ATCEA", "ATSH7DF", "ATH0")
+        appendNote("# BMW link test (DDE 0x12, extended addressing)")
+        val exchange = mutableListOf<String>()
+        fun log(cmd: String, r: List<String>) {
+            appendTerminal(cmd, r)
+            exchange += "$cmd  →  ${r.joinToString(" | ").ifEmpty { "(empty)" }}"
+        }
+        var verdict: String
+        try {
+            val unsupported = setup.filter { cmd ->
+                val r = try { e.send(cmd, 1500) } catch (ex: ObdDisconnectedException) { throw ex } catch (ex: ObdException) { listOf("<timeout>") }
+                log("> $cmd", r)
+                r.any { it.trim() == "?" }
+            }
+            val ping = try { e.send("3E00", 2000) } catch (ex: ObdDisconnectedException) { throw ex } catch (ex: ObdException) { listOf("<timeout>") }
+            log("> 3E00", ping)
+            val vin = try { e.send("22F190", 3000) } catch (ex: ObdDisconnectedException) { throw ex } catch (ex: ObdException) { listOf("<timeout>") }
+            log("> 22F190", vin)
+            val pingOk = ping.joinToString(" ").replace(" ", "").contains("7E00")
+            val vinOk = vin.joinToString(" ").replace(" ", "").contains("62F190")
+            verdict = when {
+                "ATCEA12" in unsupported -> "Adapter does not support extended addressing (ATCEA). BMW engine data is not possible with this adapter."
+                pingOk || vinOk -> "Engine computer answered the BMW way" + (if (vinOk) " (VIN read OK)" else "") +
+                    ". Injector corrections and other BMW data should be possible."
+                else -> "No BMW-style answer from the engine computer. Save a diagnostic report (top of this tab) and send it."
+            }
+        } finally {
+            for (cmd in restore) {
+                val r = runCatching { e.send(cmd, 1500) }.getOrElse { listOf("<error>") }
+                log("> $cmd", r)
+            }
+        }
+        appendNote("# $verdict")
+        DebugLog.bmwTest = (listOf("Verdict: $verdict", "") + exchange).joinToString("\n")
+        DebugLog.event("BMW link test: $verdict")
+        verdict
+    }
+
+    /** Re-runs the PID probe (Data tab button). */
+    suspend fun rescanPids() {
+        if (_connection.value.state != ConnState.CONNECTED) return
+        withPollingPaused { e ->
+            val keep = _connection.value
+            try {
+                probeAll(e)
+            } finally {
+                _connection.update { it.copy(message = keep.message) }
+            }
+        }
+    }
+
+    private suspend fun pollLoop(e: Elm327) {
+        var cycle = 0L
+        var reprobe = 0
+        val failures = HashMap<String, Int>()
+        var emptyCycles = 0
+        var hzWindowStart = SystemClock.elapsedRealtime()
+        var hzCycles = 0
+
+        while (currentCoroutineContext().isActive) {
+            if (pausePolling.get() > 0) {
+                delay(50)
+                continue
+            }
+            val updates = HashMap<String, LiveValue>()
+            // Values that share a PID (e.g. rail target/actual in 016D) use one request per cycle.
+            val answers = HashMap<String, List<String>?>()
+            for (pid in Pids.ALL) {
+                if (!working(pid.key)) continue
+                if (cycle % pid.rate.every != 0L) continue
+                // PIDs that keep failing are only retried occasionally.
+                if ((failures[pid.key] ?: 0) >= 5 && cycle % 50 != 0L) continue
+                if (pausePolling.get() > 0) break
+                val lines = if (pid.request in answers) answers[pid.request] else e.readRaw(pid.request).also { answers[pid.request] = it }
+                val v = lines?.let { ObdParser.decodePid(it, pid) }
+                if (v != null) {
+                    failures[pid.key] = 0
+                    updates[pid.key] = LiveValue(v, System.currentTimeMillis())
+                } else {
+                    val n = (failures[pid.key] ?: 0) + 1
+                    failures[pid.key] = n
+                    if (n >= 20) {
+                        failures.remove(pid.key)
+                        _pidInfo.update { it + (pid.key to PidInfo(PidState.NO_DATA, "stopped answering")) }
+                    }
+                }
+            }
+            // Now and then ask again for one PID that gave no data: some (DPF, EGT, oil) only
+            // appear once the engine is warm.
+            if (cycle % 25 == 24L && pausePolling.get() == 0) {
+                val candidates = Pids.ALL.filter { _pidInfo.value[it.key]?.state == PidState.NO_DATA }
+                if (candidates.isNotEmpty()) {
+                    val pid = candidates[reprobe++ % candidates.size]
+                    val v = e.readPid(pid)
+                    if (v != null) {
+                        _pidInfo.update { it + (pid.key to PidInfo(PidState.WORKING)) }
+                        updates[pid.key] = LiveValue(v, System.currentTimeMillis())
+                    }
+                }
+            }
+            if (cycle % 10 == 0L) {
+                e.readVoltage()?.let { updates[DerivedKeys.VOLTAGE] = LiveValue(it, System.currentTimeMillis()) }
+            }
+
+            updates[Pids.COOLANT.key]?.let { trackWarmup(it.value) }
+
+            if (updates.isEmpty()) {
+                emptyCycles++
+                if (emptyCycles >= 20) throw ObdException("Car stopped answering (ignition off?)")
+            } else {
+                emptyCycles = 0
+                _live.update { old ->
+                    val merged = old + updates
+                    val map = merged[Pids.MAP.key]
+                    if (map != null && Pids.MAP.key in updates) {
+                        // Both in bar (absolute); boost is the pressure above atmosphere.
+                        val baro = merged[Pids.BARO.key]?.value ?: 1.013
+                        merged + (DerivedKeys.BOOST to LiveValue(map.value - baro, map.timeMs))
+                    } else merged
+                }
+            }
+
+            cycle++
+            hzCycles++
+            val now = SystemClock.elapsedRealtime()
+            if (now - hzWindowStart >= 2000) {
+                _pollHz.value = hzCycles * 1000.0 / (now - hzWindowStart)
+                hzWindowStart = now
+                hzCycles = 0
+            }
+        }
+    }
+
+    /** Pauses the live polling loop while [block] runs, so diagnostics get the adapter quickly. */
+    private suspend fun <T> withPollingPaused(block: suspend (Elm327) -> T): T {
+        val e = elm ?: throw ObdException("Not connected")
+        pausePolling.incrementAndGet()
+        try {
+            return withContext(Dispatchers.IO) { block(e) }
+        } finally {
+            pausePolling.decrementAndGet()
+        }
+    }
+
+    suspend fun <T> runDiagnostics(block: suspend (Diagnostics) -> T): T =
+        withPollingPaused { e -> block(Diagnostics(e)) }
+
+    val isCan: Boolean get() = elm?.isCan ?: true
+
+    /** Sends a raw command from the terminal and logs it. */
+    suspend fun rawCommand(cmd: String) {
+        val c = cmd.trim().uppercase()
+        if (c.isEmpty()) return
+        try {
+            val resp = withPollingPaused { it.send(c, 5000) }
+            appendTerminal("> $c", resp)
+        } catch (ex: Exception) {
+            appendTerminal("> $c", listOf("ERROR: ${ex.message}"))
+        }
+    }
+
+    fun clearTerminal() {
+        _terminal.value = emptyList()
+    }
+
+    private fun appendNote(text: String) {
+        _terminal.update { (it + text).takeLast(300) }
+    }
+
+    private fun appendTerminal(cmd: String, resp: List<String>) {
+        _terminal.update { (it + cmd + resp.ifEmpty { listOf("(empty)") }).takeLast(300) }
+    }
+
+    // ------------------------------------------------------------------ recording
+
+    fun startRecording() {
+        if (_recording.value != null) return
+        val start = System.currentTimeMillis()
+        recordJob = scope.launch(Dispatchers.IO) {
+            val rideId = db.startRide(start, _connection.value.device)
+            _recording.value = RecordingStatus(rideId, start, 0, 0.0)
+            _ridesVersion.update { it + 1 }
+            DebugLog.event("Recording started: ride $rideId")
+
+            val buffer = ArrayList<Sample>()
+            var count = 0
+            var distanceKm = 0.0
+            var maxSpeed: Double? = null
+            var maxRpm: Double? = null
+            var lastT = start
+            var tick = 0L
+            try {
+                while (isActive) {
+                    tick++
+                    val next = start + tick * RECORD_INTERVAL_MS
+                    delay((next - System.currentTimeMillis()).coerceAtLeast(0))
+                    val now = System.currentTimeMillis()
+
+                    val values = _live.value
+                        .filter { (key, v) -> now - v.timeMs <= Pids.maxAgeMs(key) }
+                        .mapValues { it.value.value }
+                    val loc = lastLocation?.takeIf {
+                        SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 5_000_000_000L
+                    }
+                    val sample = Sample(
+                        tMs = now,
+                        lat = loc?.latitude,
+                        lon = loc?.longitude,
+                        alt = loc?.takeIf { it.hasAltitude() }?.altitude,
+                        gpsSpeedKmh = loc?.takeIf { it.hasSpeed() }?.speed?.times(3.6),
+                        gpsAccuracy = loc?.takeIf { it.hasAccuracy() }?.accuracy?.toDouble(),
+                        values = values,
+                    )
+                    values[Pids.SPEED.key]?.let { v ->
+                        distanceKm += v * (now - lastT) / 3_600_000.0
+                        maxSpeed = maxOf(maxSpeed ?: v, v)
+                    }
+                    values[Pids.RPM.key]?.let { v -> maxRpm = maxOf(maxRpm ?: v, v) }
+                    lastT = now
+
+                    buffer += sample
+                    count++
+                    if (buffer.size >= 20) {
+                        db.insertSamples(rideId, buffer)
+                        buffer.clear()
+                    }
+                    _recording.value = RecordingStatus(rideId, start, count, distanceKm)
+                }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    db.insertSamples(rideId, buffer)
+                    db.finishRide(rideId, System.currentTimeMillis(), count, distanceKm, maxSpeed, maxRpm)
+                    _recording.value = null
+                    _ridesVersion.update { it + 1 }
+                }
+            }
+        }
+    }
+
+    fun stopRecording() {
+        _recording.value?.let { DebugLog.event("Recording stopped: ride ${it.rideId}, ${it.samples} samples, %.1f km".format(it.distanceKm)) }
+        recordJob?.cancel()
+        recordJob = null
+    }
+
+    fun notifyRidesChanged() {
+        _ridesVersion.update { it + 1 }
+    }
+
+    // ------------------------------------------------------------------ GPS
+
+    private fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("MissingPermission")
+    private fun startLocation() {
+        if (locationListener != null) return
+        if (!hasLocationPermission()) {
+            DebugLog.event("GPS: no location permission")
+            return
+        }
+        val lm = app.getSystemService(LocationManager::class.java) ?: return
+        if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+            DebugLog.event("GPS: location is switched off on the phone")
+            _gps.value = GpsStatus(enabled = false)
+            return
+        }
+        val listener = LocationListener { loc ->
+            lastLocation = loc
+            _gps.value = GpsStatus(
+                enabled = true,
+                hasFix = true,
+                accuracyM = if (loc.hasAccuracy()) loc.accuracy else null,
+                lat = loc.latitude,
+                lon = loc.longitude,
+            )
+        }
+        locationListener = listener
+        _gps.value = GpsStatus(enabled = true, hasFix = false)
+        // Location callbacks need a Looper; the main one is fine for 2 updates per second.
+        scope.launch(Dispatchers.Main) {
+            runCatching {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, RECORD_INTERVAL_MS, 0f, listener, Looper.getMainLooper())
+            }.onFailure { Log.w(TAG, "GPS start failed", it) }
+        }
+    }
+
+    private fun stopLocation() {
+        val l = locationListener ?: return
+        locationListener = null
+        lastLocation = null
+        scope.launch(Dispatchers.Main) {
+            runCatching { app.getSystemService(LocationManager::class.java)?.removeUpdates(l) }
+        }
+        _gps.value = GpsStatus()
+    }
+
+    // ------------------------------------------------------------------ service
+
+    private fun startService() {
+        if (!hasBluetoothPermission() && !hasLocationPermission()) return // Foreground service type would be refused.
+        runCatching {
+            ContextCompat.startForegroundService(app, Intent(app, ObdService::class.java))
+        }.onFailure { Log.w(TAG, "Could not start foreground service", it) }
+    }
+}
