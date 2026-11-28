@@ -50,11 +50,15 @@ if ($BuildOnly) { return }
 
 # --- commit, tag, push, GitHub release ---
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "GitHub CLI (gh) not found. Install: winget install GitHub.cli" }
-git add -A
-git commit -m "Release v$Version"
-git tag "v$Version"
-git push
-git push origin "v$Version"
+# git writes harmless warnings (e.g. line endings) to stderr; with "Stop" PowerShell 5.1 would
+# abort on them. Check the exit code instead.
+$ErrorActionPreference = "Continue"
+function Invoke-Git { git @args 2>&1 | ForEach-Object { "$_" }; if ($LASTEXITCODE -ne 0) { throw "git $args failed" } }
+Invoke-Git add -A
+Invoke-Git commit -m "Release v$Version"
+Invoke-Git tag "v$Version"
+Invoke-Git push
+Invoke-Git push origin "v$Version"
 if ([string]::IsNullOrWhiteSpace($Notes)) { $Notes = "Version $Version" }
 gh release create "v$Version" $apk --title "v$Version" --notes $Notes
 if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
