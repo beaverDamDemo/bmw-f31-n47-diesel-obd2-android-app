@@ -35,6 +35,7 @@ import io.github.beaverdamdemo.dieselobd.ObdManager
 import io.github.beaverdamdemo.dieselobd.PidState
 import io.github.beaverdamdemo.dieselobd.obd.Pid
 import io.github.beaverdamdemo.dieselobd.obd.Pids
+import io.github.beaverdamdemo.dieselobd.obd.ValueOrder
 import kotlinx.coroutines.launch
 
 /**
@@ -91,13 +92,22 @@ fun DataScreen() {
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                     )
                 }
-                items(pids, key = { it.key }) { pid ->
-                    val value = live[pid.key]
-                    val right = when (state) {
-                        PidState.WORKING -> value?.let { "%.${pid.decimals}f %s".format(it.value, pid.unit).trim() } ?: "—"
-                        else -> info[pid.key]?.detail.orEmpty()
+                // Pids.ALL is already in the logical order; show a small topic header per group.
+                for ((group, groupPids) in pids.groupBy { ValueOrder.group(it.key) }) {
+                    item(key = "g_${state}_$group") {
+                        Text(
+                            group.label.uppercase(), fontSize = 11.sp, color = AppColors.Dim,
+                            fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
+                        )
                     }
-                    PidRow(pid, right, highlight = state == PidState.WORKING, onClick = { infoKey = pid.key })
+                    items(groupPids, key = { it.key }) { pid ->
+                        val value = live[pid.key]
+                        val right = when (state) {
+                            PidState.WORKING -> value?.let { "%.${pid.decimals}f %s".format(it.value, pid.unit).trim() } ?: "—"
+                            else -> info[pid.key]?.detail.orEmpty()
+                        }
+                        PidRow(pid, right, highlight = state == PidState.WORKING, onClick = { infoKey = pid.key })
+                    }
                 }
             }
         }

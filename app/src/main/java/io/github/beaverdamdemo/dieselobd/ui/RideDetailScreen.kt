@@ -38,6 +38,10 @@ import io.github.beaverdamdemo.dieselobd.data.Ride
 import io.github.beaverdamdemo.dieselobd.data.Sample
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Pids
+import io.github.beaverdamdemo.dieselobd.obd.SAMPLE_VALUE_KEYS
+import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
+import io.github.beaverdamdemo.dieselobd.obd.ValueGroup
+import io.github.beaverdamdemo.dieselobd.obd.ValueOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,20 +49,22 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private data class ChartSpec(val key: String, val title: String, val unit: String, val color: Color, val decimals: Int = 0)
+/** Chart colour per topic, so related charts share a colour family. */
+private fun groupColor(g: ValueGroup): Color = when (g) {
+    ValueGroup.ENGINE -> Color(0xFFFFB74D)
+    ValueGroup.AIR -> Color(0xFFE57373)
+    ValueGroup.FUEL -> Color(0xFFFFF176)
+    ValueGroup.TEMPS -> Color(0xFF4DD0E1)
+    ValueGroup.EXHAUST -> Color(0xFFBA68C8)
+    ValueGroup.ELECTRICAL -> Color(0xFFDCE775)
+    ValueGroup.COUNTERS -> Color(0xFF90A4AE)
+}
 
-private val CHARTS = listOf(
-    ChartSpec(Pids.SPEED.key, "Speed", "km/h", Color(0xFF4FC3F7)),
-    ChartSpec(Pids.RPM.key, "RPM", "rpm", Color(0xFFFFB74D)),
-    ChartSpec(Pids.PEDAL.key, "Pedal", "%", Color(0xFF81C784)),
-    ChartSpec(Pids.LOAD.key, "Engine load", "%", Color(0xFFBA68C8)),
-    ChartSpec(DerivedKeys.BOOST, "Boost", "bar", Color(0xFFE57373), 2),
-    ChartSpec(Pids.MAF.key, "MAF", "g/s", Color(0xFF90A4AE), 1),
-    ChartSpec(Pids.FUEL_RATE.key, "Fuel rate", "L/h", Color(0xFFFFF176), 1),
-    ChartSpec(Pids.COOLANT.key, "Coolant", "°C", Color(0xFF4DD0E1)),
-    ChartSpec(Pids.IAT.key, "Intake air", "°C", Color(0xFFA1887F)),
-    ChartSpec(DerivedKeys.VOLTAGE, "Battery", "V", Color(0xFFDCE775), 1),
-)
+private fun decimalsFor(key: String): Int = Pids.byKey(key)?.decimals ?: when (key) {
+    DerivedKeys.BOOST -> 2
+    DerivedKeys.VOLTAGE -> 1
+    else -> 1
+}
 
 /** Values the route preview can be coloured by. */
 private val ROUTE_COLOR_KEYS = listOf(
@@ -165,10 +171,21 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             title = "Route (${gpsSamples.size} GPS points) – green = low, red = high",
         )
 
-        for (c in CHARTS) {
-            val values = s.map { (it.values[c.key] ?: Double.NaN).toFloat() }.toFloatArray()
+        // A chart for every value recorded in this ride, in the logical order (RPM first),
+        // with a small header per topic. Counters (odometer, distances…) are skipped.
+        var lastGroup: ValueGroup? = null
+        for (key in SAMPLE_VALUE_KEYS) {
+            val group = ValueOrder.group(key)
+            if (group == ValueGroup.COUNTERS) continue
+            val values = s.map { (it.values[key] ?: Double.NaN).toFloat() }.toFloatArray()
             if (values.none { !it.isNaN() }) continue
-            LineChart(c.title, c.unit, values, c.color, c.decimals, onInfo = { infoKey = c.key })
+            if (group != lastGroup) {
+                Text(group.label.uppercase(), fontSize = 11.sp, color = AppColors.Dim, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 4.dp))
+                lastGroup = group
+            }
+            val doc = ValueDocs.forKey(key)
+            LineChart(doc?.name ?: key, doc?.unit.orEmpty(), values, groupColor(group), decimalsFor(key), onInfo = { infoKey = key })
         }
     }
 

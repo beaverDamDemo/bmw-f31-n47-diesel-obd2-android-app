@@ -3,9 +3,11 @@ package io.github.beaverdamdemo.dieselobd
 import io.github.beaverdamdemo.dieselobd.data.CsvExporter
 import io.github.beaverdamdemo.dieselobd.data.Ride
 import io.github.beaverdamdemo.dieselobd.data.Sample
+import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.obd.SAMPLE_VALUE_KEYS
 import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
+import io.github.beaverdamdemo.dieselobd.obd.ValueOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,6 +18,18 @@ class ValueDocsTest {
     fun everyRecordedValueHasAnExplanation() {
         assertEquals(emptyList<String>(), ValueDocs.missing())
         for (c in ValueDocs.CSV_BASE_COLUMNS) assertTrue(c.key, c.description.isNotBlank())
+    }
+
+    @Test
+    fun displayOrderCoversEveryValueOnceWithRpmFirst() {
+        val keys = ValueOrder.KEYS
+        assertEquals("duplicates in ValueOrder", keys.size, keys.toSet().size)
+        val expected = Pids.ALL.map { it.key }.toSet() + setOf(DerivedKeys.BOOST, DerivedKeys.VOLTAGE)
+        assertEquals(expected, keys.toSet())
+        assertEquals(Pids.RPM.key, keys.first())
+        assertEquals(Pids.RPM, Pids.ALL.first())
+        assertEquals(keys.filter { Pids.byKey(it) != null }, Pids.ALL.map { it.key })
+        assertEquals(keys, SAMPLE_VALUE_KEYS)
     }
 
     @Test

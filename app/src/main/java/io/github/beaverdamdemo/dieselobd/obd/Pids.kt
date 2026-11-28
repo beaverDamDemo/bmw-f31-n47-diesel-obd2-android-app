@@ -134,6 +134,7 @@ object Pids {
         ((it[0].toLong() shl 24) or (it[1].toLong() shl 16) or (it[2].toLong() shl 8) or it[3].toLong()) / 10.0
     }
 
+    /** Every PID, in the logical display order of [ValueOrder] (RPM first). */
     val ALL: List<Pid> = listOf(
         RPM, SPEED, PEDAL, LOAD, MAP,
         MAF, FUEL_RATE, RAIL, EGR_CMD, THROTTLE,
@@ -143,7 +144,7 @@ object Pids {
         CAC_TEMP, EGT, DPF_DP, DPF_TEMP, CAT_TEMP, ECU_VOLTAGE, FUEL_LEVEL, RUN_TIME,
         DIST_MIL, DIST_CLEARED, WARMUPS, TIME_MIL, TIME_CLEARED, ODOMETER,
         RAIL_CMD, RAIL_ACT, FUEL_TEMP, INJ_QTY, BOOST_CMD, VGT_CMD, VGT_ACT, TURBO_RPM, EXH_PRESS,
-    )
+    ).sortedBy { ValueOrder.index(it.key) }
 
     fun byKey(key: String): Pid? = ALL.firstOrNull { it.key == key }
 
@@ -166,5 +167,53 @@ object DerivedKeys {
     const val VOLTAGE = "voltage"
 }
 
-/** All value columns stored per sample (PIDs + derived), in a stable order. */
-val SAMPLE_VALUE_KEYS: List<String> = Pids.ALL.map { it.key } + listOf(DerivedKeys.BOOST, DerivedKeys.VOLTAGE)
+/** Topic groups used to order and label values everywhere (Live, Data, ride charts, CSV, report). */
+enum class ValueGroup(val label: String) {
+    ENGINE("Engine & driving"),
+    AIR("Air & turbo"),
+    FUEL("Fuel & injection"),
+    TEMPS("Temperatures"),
+    EXHAUST("Exhaust, EGR & DPF"),
+    ELECTRICAL("Electrical"),
+    COUNTERS("Counters & status"),
+}
+
+/**
+ * The one logical order of all values (PIDs + derived), RPM first. Within a group the most
+ * useful value comes first and related values sit together (e.g. rail actual / target).
+ * Plain string keys on purpose: this object must not depend on [Pids] being initialised.
+ */
+object ValueOrder {
+    val GROUPS: List<Pair<ValueGroup, List<String>>> = listOf(
+        ValueGroup.ENGINE to listOf("rpm", "speed", "pedal", "load", "torque_act", "torque_demand", "abs_load", "pedal_e"),
+        ValueGroup.AIR to listOf(
+            "boost", "boost_cmd", "boost_act", "map", "map_hires", "baro", "maf",
+            "vgt_cmd", "vgt_act", "turbo_rpm", "iat", "cac_temp",
+            "throttle", "throttle_cmd", "rel_throttle", "throttle_b",
+        ),
+        ValueGroup.FUEL to listOf(
+            "rail", "rail_cmd", "rail_act", "inj_qty", "inj_timing", "fuel_rate", "fuel_temp", "fuel_level",
+            "lambda_cmd", "timing_adv",
+        ),
+        ValueGroup.TEMPS to listOf("coolant", "oil", "ambient"),
+        ValueGroup.EXHAUST to listOf("egr_cmd", "egr_err", "egt", "exh_press", "dpf_temp", "dpf_dp", "cat_temp"),
+        ValueGroup.ELECTRICAL to listOf("voltage", "ecu_voltage"),
+        ValueGroup.COUNTERS to listOf(
+            "run_time", "odometer", "dist_cleared", "time_cleared", "warmups", "dist_mil", "time_mil", "torque_ref",
+        ),
+    )
+
+    /** All keys in display order. */
+    val KEYS: List<String> = GROUPS.flatMap { it.second }
+
+    private val indexByKey: Map<String, Int> = KEYS.withIndex().associate { it.value to it.index }
+    private val groupByKey: Map<String, ValueGroup> = GROUPS.flatMap { (g, keys) -> keys.map { it to g } }.toMap()
+
+    /** Position in the display order; unknown keys go last. */
+    fun index(key: String): Int = indexByKey[key] ?: Int.MAX_VALUE
+
+    fun group(key: String): ValueGroup = groupByKey[key] ?: ValueGroup.COUNTERS
+}
+
+/** All value columns stored per sample (PIDs + derived), in display order. */
+val SAMPLE_VALUE_KEYS: List<String> = ValueOrder.KEYS

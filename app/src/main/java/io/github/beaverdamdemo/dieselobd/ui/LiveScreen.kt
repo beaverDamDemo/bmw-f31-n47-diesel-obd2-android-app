@@ -69,6 +69,7 @@ import io.github.beaverdamdemo.dieselobd.obd.DemoTransport
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
+import io.github.beaverdamdemo.dieselobd.obd.ValueOrder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -89,6 +90,8 @@ private fun tile(pid: io.github.beaverdamdemo.dieselobd.obd.Pid, color: (Double)
 /**
  * Everything the live screen may show, most important first. The first [TILE_COUNT] that the car
  * actually answers become the big tiles, the next few go into the small line underneath.
+ * This order only decides WHICH values are shown; on screen they are arranged in the logical
+ * [ValueOrder] (RPM first, then the rest of engine, air & turbo, fuel, temperatures…).
  */
 private val PRIORITY = listOf(
     tile(Pids.RPM) { if (it > 4200) AppColors.Bad else if (it > 3500) AppColors.Warn else Color.White },
@@ -133,12 +136,12 @@ private fun isAvailable(key: String, info: Map<String, PidInfo>): Boolean {
 
 /** Splits the priority list into (big tiles, small extras) using what the car answers. */
 private fun chooseTiles(info: Map<String, PidInfo>): Pair<List<TileSpec>, List<TileSpec>> {
-    if (info.isEmpty()) return PRIORITY.take(TILE_COUNT) to PRIORITY.drop(TILE_COUNT).take(EXTRA_COUNT)
-    val avail = PRIORITY.filter { isAvailable(it.key, info) }
+    val avail = if (info.isEmpty()) PRIORITY else PRIORITY.filter { isAvailable(it.key, info) }
     // Battery voltage always goes into the small line, never takes a big tile.
     val big = avail.filter { it.key != DerivedKeys.VOLTAGE }.take(TILE_COUNT)
     val extras = avail.filter { it !in big }.take(EXTRA_COUNT)
-    return big to extras
+    val logical = compareBy<TileSpec> { ValueOrder.index(it.key) }
+    return big.sortedWith(logical) to extras.sortedWith(logical)
 }
 
 @Composable
