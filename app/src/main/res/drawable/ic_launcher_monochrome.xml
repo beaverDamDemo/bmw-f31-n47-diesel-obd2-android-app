@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Single-colour version for Android "themed icons"; the launcher tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Scaled to 84 % around the centre and nudged down 2.8 so the artwork is optically centred
+         with the same breathing room as other launcher icons. -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.84"
+        android:scaleY="0.84"
+        android:translateY="2.8">
+        <path
+            android:pathData="M37.03,68.97 A24,24 0 1,1 70.97,68.97"
+            android:strokeWidth="6.5"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M55.6,52.6 L61.2,32.6 L52.4,51.4 Z"
+            android:fillColor="#FFFFFFFF" />
+        <path
+            android:pathData="M54,52m-4,0a4,4 0 1,0 8,0a4,4 0 1,0 -8,0"
+            android:fillColor="#FFFFFFFF" />
+        <path
+            android:pathData="M54,59.5 C54,59.5 47.8,66.2 47.8,71.4 A6.2,6.2 0 0,0 60.2,71.4 C60.2,66.2 54,59.5 54,59.5 Z"
+            android:fillColor="#FFFFFFFF" />
+    </group>
+</vector>
