@@ -67,7 +67,7 @@ object Pids {
     val THROTTLE_CMD = Pid("throttle_cmd", 0x4C, "Throttle cmd", "%", 1, 0, PollRate.MEDIUM) { it[0] * 100.0 / 255.0 }
     val EGR_ERR = Pid("egr_err", 0x2D, "EGR error", "%", 1, 0, PollRate.MEDIUM) { it[0] * 100.0 / 128.0 - 100.0 }
     /** Multi-sensor PID: A = sensors present, D-E = actual boost pressure A. */
-    val BOOST_ACT = Pid("boost_act", 0x70, "Boost actual", "bar", 5, 2, PollRate.FAST) {
+    val BOOST_ACT = Pid("boost_act", 0x70, "Boost actual (abs)", "bar", 5, 2, PollRate.FAST) {
         if (it[0] and 0x02 == 0) Double.NaN else (it[3] * 256 + it[4]) / 32.0 / 100.0
     }
     val MAP_HIRES = Pid("map_hires", 0x87, "MAP (hi-res)", "bar", 3, 3, PollRate.FAST) {
@@ -102,7 +102,7 @@ object Pids {
     /** 0xA2 cylinder fuel rate: injected quantity per stroke. */
     val INJ_QTY = Pid("inj_qty", 0xA2, "Injection qty", "mg/st", 2, 1, PollRate.FAST) { (it[0] * 256 + it[1]) / 32.0 }
     /** 0x70 B-C = commanded boost pressure A (absolute). */
-    val BOOST_CMD = Pid("boost_cmd", 0x70, "Boost target", "bar", 3, 2, PollRate.FAST) {
+    val BOOST_CMD = Pid("boost_cmd", 0x70, "Boost target (abs)", "bar", 3, 2, PollRate.FAST) {
         if (it[0] and 0x01 == 0) Double.NaN else (it[1] * 256 + it[2]) / 32.0 / 100.0
     }
     /** 0x71 variable-geometry turbo: B = commanded vane position, C = actual. */
@@ -161,8 +161,10 @@ object Pids {
 
 /** Values that are not PIDs but are computed or come from the adapter itself. */
 object DerivedKeys {
-    /** Boost in bar above atmosphere = (MAP - BARO) / 100. */
+    /** Boost in bar above atmosphere = MAP - BARO. */
     const val BOOST = "boost"
+    /** Target boost in bar above atmosphere = commanded boost (absolute, PID 0x70) - BARO. Compares directly with [BOOST]. */
+    const val BOOST_TARGET = "boost_target"
     /** Battery voltage measured by the ELM327 adapter (ATRV). */
     const val VOLTAGE = "voltage"
 }
@@ -187,7 +189,7 @@ object ValueOrder {
     val GROUPS: List<Pair<ValueGroup, List<String>>> = listOf(
         ValueGroup.ENGINE to listOf("rpm", "speed", "pedal", "load", "torque_act", "torque_demand", "abs_load", "pedal_e"),
         ValueGroup.AIR to listOf(
-            "boost", "boost_cmd", "boost_act", "map", "map_hires", "baro", "maf",
+            "boost", "boost_target", "boost_cmd", "boost_act", "map", "map_hires", "baro", "maf",
             "vgt_cmd", "vgt_act", "turbo_rpm", "iat", "cac_temp",
             "throttle", "throttle_cmd", "rel_throttle", "throttle_b",
         ),

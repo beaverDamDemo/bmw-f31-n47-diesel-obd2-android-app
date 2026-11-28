@@ -1,5 +1,7 @@
 package io.github.beaverdamdemo.dieselobd.ui
 
+import androidx.compose.ui.res.stringResource
+import io.github.beaverdamdemo.dieselobd.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -91,7 +93,7 @@ fun UpdateDialogs(snackbar: SnackbarHostState) {
                     Text(
                         if (allowed) "The update is downloaded. Tap Install and confirm in the Android installer. " +
                             "Your rides and settings are kept."
-                        else "Android needs your permission once: turn on \"Allow from this source\" for F31 OBD, " +
+                        else "Android needs your permission once: turn on \"Allow from this source\" for DieselScope, " +
                             "come back and tap Install."
                     )
                 },
@@ -135,7 +137,7 @@ fun AppScreen() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("F31 OBD", style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
 
         val auto by ObdManager.autoConnect.collectAsStateWithLifecycle()
         Row(verticalAlignment = Alignment.CenterVertically) {

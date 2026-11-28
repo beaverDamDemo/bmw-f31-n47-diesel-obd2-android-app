@@ -193,6 +193,6 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
 
     companion object {
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 4 // 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs
+        const val VERSION = 5 // 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target
     }
 }

@@ -24,7 +24,7 @@ class ValueDocsTest {
     fun displayOrderCoversEveryValueOnceWithRpmFirst() {
         val keys = ValueOrder.KEYS
         assertEquals("duplicates in ValueOrder", keys.size, keys.toSet().size)
-        val expected = Pids.ALL.map { it.key }.toSet() + setOf(DerivedKeys.BOOST, DerivedKeys.VOLTAGE)
+        val expected = Pids.ALL.map { it.key }.toSet() + setOf(DerivedKeys.BOOST, DerivedKeys.BOOST_TARGET, DerivedKeys.VOLTAGE)
         assertEquals(expected, keys.toSet())
         assertEquals(Pids.RPM.key, keys.first())
         assertEquals(Pids.RPM, Pids.ALL.first())

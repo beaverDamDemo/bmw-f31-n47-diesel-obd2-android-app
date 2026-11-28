@@ -48,6 +48,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -104,7 +106,7 @@ private val PRIORITY = listOf(
     tile(Pids.RAIL),
     tile(Pids.RAIL_CMD),
     tile(Pids.INJ_QTY),
-    tile(Pids.BOOST_CMD),
+    TileSpec(DerivedKeys.BOOST_TARGET, "Boost target", "bar", 2),
     tile(Pids.VGT_ACT),
     tile(Pids.INJ_TIMING),
     tile(Pids.TORQUE_ACT),
@@ -131,6 +133,7 @@ private fun isAvailable(key: String, info: Map<String, PidInfo>): Boolean {
     if (info.isEmpty()) return true // Not scanned yet: show the defaults.
     if (key == DerivedKeys.VOLTAGE) return true
     if (key == DerivedKeys.BOOST) return info[Pids.MAP.key]?.state == PidState.WORKING
+    if (key == DerivedKeys.BOOST_TARGET) return info[Pids.BOOST_CMD.key]?.state == PidState.WORKING
     return info[key]?.state == PidState.WORKING
 }
 
@@ -280,7 +283,7 @@ private fun StatusBar(
         ConnState.ERROR -> AppColors.Bad to (message + if (retryInS != null) " – retrying in ${retryInS}s" else "")
         ConnState.DISCONNECTED -> AppColors.Dim to if (btOn) "Not connected" else "Bluetooth is off – tap Connect"
     }
-    Column(Modifier.fillMaxWidth().background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp)) {
+    Column(Modifier.fillMaxWidth().panel(10.dp).padding(horizontal = 8.dp, vertical = 5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).background(dot, CircleShape))
             Spacer(Modifier.width(6.dp))
@@ -315,9 +318,13 @@ private fun ValueTile(spec: TileSpec, v: LiveValue?, now: Long, supported: Boole
         else -> spec.color(v.value)
     }
     val density = LocalDensity.current
+    // Topic colour: a thin edge on the left and the label tint (engine = cyan, fuel = amber…).
+    val accent = AppColors.group(ValueOrder.group(spec.key))
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(AppColors.TileBg, RoundedCornerShape(6.dp)).clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+        Modifier.fillMaxSize().panel(8.dp)
+            .drawBehind { drawRect(accent, size = Size(3.dp.toPx(), size.height)) }
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = 6.dp, top = 3.dp, bottom = 2.dp),
     ) {
         // Value font fills the tile: limited by height (minus the label line) and by width
         // (reserve room for 4 digits so the size doesn't jump as values change, plus the unit).
@@ -329,8 +336,8 @@ private fun ValueTile(spec: TileSpec, v: LiveValue?, now: Long, supported: Boole
         val valueSp = with(density) { minOf(byHeight, byWidth).coerceIn(14.dp, 120.dp).toSp() }
 
         Text(
-            spec.label.uppercase(), fontSize = 11.sp, lineHeight = 12.sp, color = AppColors.Dim,
-            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            spec.label.uppercase(), fontSize = 11.sp, lineHeight = 12.sp, color = accent.copy(alpha = 0.85f),
+            fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.TopStart),
         )
         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.align(Alignment.BottomStart)) {
@@ -370,7 +377,7 @@ private fun ExtrasLine(
         spec.key to ("${spec.label} " + "%.${spec.decimals}f".format(v.value) + spec.unit).replace(' ', ' ')
     }
     FlowRow(
-        Modifier.fillMaxWidth().background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+        Modifier.fillMaxWidth().panel(10.dp).padding(horizontal = 4.dp, vertical = 1.dp),
         maxLines = 2,
     ) {
         if (parts.isEmpty()) Text(" ", fontSize = 13.sp, modifier = Modifier.padding(4.dp))

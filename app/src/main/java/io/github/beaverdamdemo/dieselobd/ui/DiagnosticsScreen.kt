@@ -153,7 +153,7 @@ fun DiagnosticsScreen() {
             if (terminal.isEmpty()) "(empty)" else terminal.takeLast(80).joinToString("\n"),
             fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color(0xFFB0BEC5),
             modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp)
-                .background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(8.dp),
+                .panel(10.dp).padding(8.dp),
         )
     }
 
@@ -187,7 +187,7 @@ fun DiagnosticsScreen() {
 @Composable
 private fun ReportView(r: DtcReport) {
     Column(
-        Modifier.fillMaxWidth().background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(10.dp),
+        Modifier.fillMaxWidth().panel(10.dp).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         val mil = when (r.milOn) {
@@ -220,7 +220,7 @@ private fun CodeList(title: String, codes: List<String>) {
 
 @Composable
 private fun FreezeView(values: List<FreezeFrameValue>) {
-    Column(Modifier.fillMaxWidth().background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(10.dp)) {
+    Column(Modifier.fillMaxWidth().panel(10.dp).padding(10.dp)) {
         Text("Freeze frame", fontWeight = FontWeight.Bold)
         if (values.isEmpty()) Text("No freeze frame stored.", fontSize = 13.sp, color = AppColors.Dim)
         for (v in values) {

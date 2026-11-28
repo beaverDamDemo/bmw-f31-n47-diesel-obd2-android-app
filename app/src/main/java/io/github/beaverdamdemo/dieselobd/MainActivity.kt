@@ -12,11 +12,23 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.beaverdamdemo.dieselobd.ui.AppColors
+import io.github.beaverdamdemo.dieselobd.ui.BrandHeader
+import io.github.beaverdamdemo.dieselobd.ui.NavIcons
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -34,7 +46,7 @@ import io.github.beaverdamdemo.dieselobd.ui.AppScreen
 import io.github.beaverdamdemo.dieselobd.ui.CrashNoticeDialog
 import io.github.beaverdamdemo.dieselobd.ui.DataScreen
 import io.github.beaverdamdemo.dieselobd.ui.DiagnosticsScreen
-import io.github.beaverdamdemo.dieselobd.ui.F31Theme
+import io.github.beaverdamdemo.dieselobd.ui.DieselScopeTheme
 import io.github.beaverdamdemo.dieselobd.ui.LiveScreen
 import io.github.beaverdamdemo.dieselobd.ui.RideDetailScreen
 import io.github.beaverdamdemo.dieselobd.ui.RidesScreen
@@ -47,7 +59,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            F31Theme {
+            DieselScopeTheme {
                 var permissionsAnswered by remember { mutableIntStateOf(0) }
                 PermissionRequester(onResult = { permissionsAnswered++ })
                 AskToEnableBluetooth(permissionsAnswered)
@@ -117,12 +129,12 @@ private fun PermissionRequester(onResult: () -> Unit) {
     }
 }
 
-private enum class Tab(val label: String, val icon: String) {
-    LIVE("Live", "◉"),
-    DATA("Data", "▤"),
-    RIDES("Rides", "≡"),
-    DIAG("Diagnostics", "⚠"),
-    APP("App", "⚙"),
+private enum class Tab(val label: String, val icon: ImageVector) {
+    LIVE("Live", NavIcons.Live),
+    DATA("Data", NavIcons.Data),
+    RIDES("Rides", NavIcons.Rides),
+    DIAG("Diagnostics", NavIcons.Diagnostics),
+    APP("App", NavIcons.App),
 }
 
 @Composable
@@ -140,16 +152,36 @@ private fun AppRoot() {
     CrashNoticeDialog()
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Snackbar(
+                    data,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = AppColors.Text,
+                    actionColor = AppColors.Accent,
+                )
+            }
+        },
+        topBar = { BrandHeader(Tab.entries[tab].label) },
         bottomBar = {
-            NavigationBar {
-                Tab.entries.forEachIndexed { i, t ->
-                    NavigationBarItem(
-                        selected = tab == i,
-                        onClick = { tab = i; openRide = null },
-                        icon = { Text(t.icon) },
-                        label = { Text(t.label) },
-                    )
+            Column {
+                HorizontalDivider(color = AppColors.Border)
+                NavigationBar(containerColor = AppColors.Background, tonalElevation = 0.dp) {
+                    Tab.entries.forEachIndexed { i, t ->
+                        NavigationBarItem(
+                            selected = tab == i,
+                            onClick = { tab = i; openRide = null },
+                            icon = { Icon(t.icon, contentDescription = null) },
+                            label = { Text(t.label, fontSize = 11.sp) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = AppColors.Accent,
+                                selectedTextColor = AppColors.Accent,
+                                indicatorColor = AppColors.Accent.copy(alpha = 0.14f),
+                                unselectedIconColor = AppColors.Dim,
+                                unselectedTextColor = AppColors.Dim,
+                            ),
+                        )
+                    }
                 }
             }
         },

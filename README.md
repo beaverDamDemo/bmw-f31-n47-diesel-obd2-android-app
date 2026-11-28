@@ -1,6 +1,6 @@
-# F31 OBD
+# DieselScope
 
-Android app (Kotlin + Jetpack Compose) for a BMW 320d F31 (N47) with an ELM327 Bluetooth Classic adapter.
+OBD2 diesel monitor for Android (Kotlin + Jetpack Compose), built for a BMW 320d F31 (N47) with an ELM327 Bluetooth Classic adapter.
 Original idea: [ideja.md](ideja.md).
 
 ## Open, build, run

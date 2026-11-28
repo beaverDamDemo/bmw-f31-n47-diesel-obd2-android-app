@@ -49,19 +49,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Chart colour per topic, so related charts share a colour family. */
-private fun groupColor(g: ValueGroup): Color = when (g) {
-    ValueGroup.ENGINE -> Color(0xFFFFB74D)
-    ValueGroup.AIR -> Color(0xFFE57373)
-    ValueGroup.FUEL -> Color(0xFFFFF176)
-    ValueGroup.TEMPS -> Color(0xFF4DD0E1)
-    ValueGroup.EXHAUST -> Color(0xFFBA68C8)
-    ValueGroup.ELECTRICAL -> Color(0xFFDCE775)
-    ValueGroup.COUNTERS -> Color(0xFF90A4AE)
-}
-
 private fun decimalsFor(key: String): Int = Pids.byKey(key)?.decimals ?: when (key) {
-    DerivedKeys.BOOST -> 2
+    DerivedKeys.BOOST, DerivedKeys.BOOST_TARGET -> 2
     DerivedKeys.VOLTAGE -> 1
     else -> 1
 }
@@ -185,7 +174,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
                 lastGroup = group
             }
             val doc = ValueDocs.forKey(key)
-            LineChart(doc?.name ?: key, doc?.unit.orEmpty(), values, groupColor(group), decimalsFor(key), onInfo = { infoKey = key })
+            LineChart(doc?.name ?: key, doc?.unit.orEmpty(), values, AppColors.group(group), decimalsFor(key), onInfo = { infoKey = key })
         }
     }
 

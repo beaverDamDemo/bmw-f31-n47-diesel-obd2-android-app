@@ -75,7 +75,7 @@ object Updater {
             val file = withContext(Dispatchers.IO) {
                 val dir = File(context.cacheDir, "updates").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
-                val out = File(dir, "f31obd-${release.version}.apk")
+                val out = File(dir, "dieselscope-${release.version}.apk")
                 val conn = open(release.apkUrl, accept = "application/octet-stream")
                 try {
                     if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
@@ -170,7 +170,7 @@ object Updater {
             readTimeout = 30_000
             instanceFollowRedirects = true
             setRequestProperty("Accept", accept)
-            setRequestProperty("User-Agent", "F31Obd-Android")
+            setRequestProperty("User-Agent", "DieselScope-Android")
         }
 
     /** Compares dotted versions numerically: 0.10 > 0.9, 1.0 > 0.9.5. Non-numeric parts count as 0. */

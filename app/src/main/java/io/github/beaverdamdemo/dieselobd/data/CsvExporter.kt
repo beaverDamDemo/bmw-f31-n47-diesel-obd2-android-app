@@ -32,7 +32,7 @@ object CsvExporter {
             "${d.key} = ${d.name}${if (d.unit.isNotEmpty()) " [${d.unit}]" else ""}$note – ${d.description} (${d.source})"
 
         val started = ride?.let { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it.startMs)) }
-        line("F31 OBD ride export" + (ride?.let { " – ride ${it.id} started $started" } ?: ""))
+        line("DieselScope ride export" + (ride?.let { " – ride ${it.id} started $started" } ?: ""))
         line("The data table starts below these '#' lines: one row per sample (2 per second). Empty cell = no value at that moment.")
         line("Python: pandas.read_csv(path; comment='#')")
         line("")

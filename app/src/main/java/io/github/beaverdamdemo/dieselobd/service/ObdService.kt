@@ -1,5 +1,6 @@
 package io.github.beaverdamdemo.dieselobd.service
 
+import io.github.beaverdamdemo.dieselobd.R
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -92,7 +93,7 @@ class ObdService : LifecycleService() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("F31 OBD")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

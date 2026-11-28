@@ -23,7 +23,7 @@ import java.util.Locale
 object DiagnosticReport {
 
     fun fileName(): String =
-        "f31obd_report_" + SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date()) + ".txt"
+        "dieselscope_report_" + SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date()) + ".txt"
 
     fun build(context: Context): String = buildString {
         fun section(title: String) {
@@ -33,7 +33,7 @@ object DiagnosticReport {
         fun granted(p: String) =
             if (ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED) "yes" else "NO"
 
-        appendLine("F31 OBD diagnostic report")
+        appendLine("DieselScope diagnostic report")
         appendLine("Created: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
 
         section("App & phone")

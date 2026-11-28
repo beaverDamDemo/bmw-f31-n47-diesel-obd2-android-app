@@ -118,7 +118,7 @@ fun DataScreen() {
 @Composable
 private fun PidRow(pid: Pid, right: String, highlight: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).background(AppColors.TileBg, RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().panel(8.dp).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

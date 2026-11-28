@@ -43,7 +43,7 @@ if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
 
 $apkSrc = "app\build\outputs\apk\release\app-release.apk"
 New-Item -ItemType Directory -Force release | Out-Null
-$apk = "release\f31obd-v$Version.apk"
+$apk = "release\dieselscope-v$Version.apk"
 Copy-Item $apkSrc $apk -Force
 Write-Host "APK: $apk"
 if ($BuildOnly) { return }

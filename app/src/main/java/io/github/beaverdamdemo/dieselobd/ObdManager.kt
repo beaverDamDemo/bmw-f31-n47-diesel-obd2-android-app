@@ -615,12 +615,16 @@ object ObdManager {
                 emptyCycles = 0
                 _live.update { old ->
                     val merged = old + updates
-                    val map = merged[Pids.MAP.key]
-                    if (map != null && Pids.MAP.key in updates) {
-                        // Both in bar (absolute); boost is the pressure above atmosphere.
-                        val baro = merged[Pids.BARO.key]?.value ?: 1.013
-                        merged + (DerivedKeys.BOOST to LiveValue(map.value - baro, map.timeMs))
-                    } else merged
+                    // Pressures above atmosphere (the car reports MAP and commanded boost absolute, in bar).
+                    val baro = merged[Pids.BARO.key]?.value ?: 1.013
+                    val derived = HashMap<String, LiveValue>()
+                    merged[Pids.MAP.key]?.takeIf { Pids.MAP.key in updates }?.let {
+                        derived[DerivedKeys.BOOST] = LiveValue(it.value - baro, it.timeMs)
+                    }
+                    merged[Pids.BOOST_CMD.key]?.takeIf { Pids.BOOST_CMD.key in updates && !it.value.isNaN() }?.let {
+                        derived[DerivedKeys.BOOST_TARGET] = LiveValue(it.value - baro, it.timeMs)
+                    }
+                    merged + derived
                 }
             }
 

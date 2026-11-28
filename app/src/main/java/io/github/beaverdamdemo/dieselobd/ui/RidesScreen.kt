@@ -64,7 +64,7 @@ fun RidesScreen(onOpen: (Long) -> Unit) {
                 val active = recording?.rideId == ride.id
                 Column(
                     Modifier.fillMaxWidth()
-                        .background(AppColors.TileBg, RoundedCornerShape(8.dp))
+                        .panel(10.dp)
                         .clickable(enabled = !active) { onOpen(ride.id) }
                         .padding(12.dp)
                 ) {

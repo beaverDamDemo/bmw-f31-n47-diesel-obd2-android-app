@@ -32,7 +32,7 @@ fun LineChart(
 ) {
     val finite = values.filter { !it.isNaN() }
     Column(
-        Modifier.fillMaxWidth().background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(8.dp)
+        Modifier.fillMaxWidth().panel(10.dp).padding(8.dp)
     ) {
         Row(if (onInfo != null) Modifier.clickable(onClick = onInfo) else Modifier) {
             Text(if (onInfo != null) "$title  ⓘ" else title, fontSize = 13.sp, color = color, modifier = Modifier.weight(1f))
@@ -98,7 +98,7 @@ fun LineChart(
  */
 @Composable
 fun RoutePreview(lats: DoubleArray, lons: DoubleArray, colorValues: FloatArray, title: String) {
-    Column(Modifier.fillMaxWidth().background(AppColors.TileBg, RoundedCornerShape(8.dp)).padding(8.dp)) {
+    Column(Modifier.fillMaxWidth().panel(10.dp).padding(8.dp)) {
         Text(title, fontSize = 13.sp, color = AppColors.Accent)
         if (lats.size < 2) {
             Text("No GPS points in this ride.", fontSize = 12.sp, color = AppColors.Dim)
