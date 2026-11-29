@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DieselScope – Google Drive cross-client test</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .wrap { max-width: 760px; margin: 0 auto; padding: 24px 16px; display: flex; flex-direction: column; gap: 16px; }
+    .card { padding: 16px; }
+    .card h2 { font-size: 15px; margin-bottom: 8px; }
+    .card p { margin: 0 0 10px; color: var(--dim); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    input[type=text] { flex: 1; min-width: 260px; height: 36px; padding: 0 10px; border-radius: 8px;
+      border: 1px solid var(--outline); background: var(--tile); color: var(--text); font: inherit; }
+    #status { font-weight: 500; }
+    #status.err { color: var(--bad); }
+    #status.ok { color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--dim); font-weight: 500; }
+    td.from { white-space: nowrap; font-weight: 600; }
+    .verdict { padding: 12px 14px; border-radius: 8px; border: 1px solid var(--outline); }
+    code { font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="24" height="24">
+      <span class="word"><b>DIESEL</b><span>SCOPE</span></span></a>
+    <span class="section">Drive cross-client test</span>
+  </header>
+
+  <div class="wrap">
+    <section class="card">
+      <h2>1. Web OAuth client ID</h2>
+      <p>The "Web application" client from the same Google Cloud project as the Android client. Saved in this browser only.</p>
+      <div class="row">
+        <input id="client" type="text" placeholder="1234567890-abc…apps.googleusercontent.com" spellcheck="false">
+        <button id="signin" class="btn primary">Sign in with Google</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Test</h2>
+      <p>Uses only the <code>drive.file</code> scope: Google shows this page just the files that this app
+        (this Cloud project, if the theory holds) created or was given.</p>
+      <div class="row">
+        <button id="list" class="btn" disabled>List files this site can see</button>
+        <button id="create" class="btn" disabled>Create test file from web</button>
+      </div>
+      <p id="status" style="margin-top:12px"></p>
+      <div id="verdict" class="verdict" hidden></div>
+      <table id="files" hidden>
+        <thead><tr><th>Created by</th><th>Name</th><th>Created</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </div>
+
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script>
+  (() => {
+    const SCOPE = "https://www.googleapis.com/auth/drive.file";
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    $("client").value = params.get("client_id") || localStorage.getItem("ds-drive-client") || "";
+    let token = null;
+
+    function status(msg, kind = "") { $("status").textContent = msg; $("status").className = kind; }
+
+    $("signin").addEventListener("click", () => {
+      const clientId = $("client").value.trim();
+      if (!clientId.endsWith(".apps.googleusercontent.com")) { status("Paste the Web client ID first.", "err"); return; }
+      if (!window.google?.accounts?.oauth2) { status("Google sign-in script not loaded yet – try again in a second.", "err"); return; }
+      localStorage.setItem("ds-drive-client", clientId);
+      const tc = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: SCOPE,
+        callback: (resp) => {
+          if (resp.error) { status(`Sign-in failed: ${resp.error} ${resp.error_description || ""}`, "err"); return; }
+          if (!google.accounts.oauth2.hasGrantedAllScopes(resp, SCOPE)) { status("Drive access was not granted.", "err"); return; }
+          token = resp.access_token;
+          $("list").disabled = $("create").disabled = false;
+          status("Signed in. Now list files.", "ok");
+        },
+        error_callback: (e) => status(`Sign-in error: ${e.type || e.message || e}`, "err"),
+      });
+      tc.requestAccessToken();
+    });
+
+    async function drive(url, opts = {}) {
+      const res = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` } });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`Drive HTTP ${res.status}: ${body.error?.message || res.statusText}`);
+      return body;
+    }
+
+    function origin(name) {
+      if (name.includes("(Android)")) return "Android app";
+      if (name.includes("(web)")) return "Website";
+      return "other";
+    }
+
+    $("list").addEventListener("click", async () => {
+      status("Listing…");
+      try {
+        const q = encodeURIComponent("trashed = false");
+        const fields = encodeURIComponent("files(id,name,createdTime)");
+        const { files = [] } = await drive(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=createdTime%20desc&pageSize=50`);
+        const tbody = $("files").querySelector("tbody");
+        tbody.replaceChildren(...files.map((f) => {
+          const tr = document.createElement("tr");
+          for (const [text, cls] of [[origin(f.name), "from"], [f.name, ""], [new Date(f.createdTime).toLocaleString(), ""]]) {
+            const td = tr.appendChild(document.createElement("td"));
+            td.textContent = text; if (cls) td.className = cls;
+          }
+          return tr;
+        }));
+        $("files").hidden = files.length === 0;
+        const fromAndroid = files.filter((f) => origin(f.name) === "Android app").length;
+        const v = $("verdict");
+        v.hidden = false;
+        v.textContent = fromAndroid
+          ? `✅ This site sees ${fromAndroid} file(s) created by the Android app. drive.file access is shared across clients in the project – option B works without a picker.`
+          : `❌ No files from the Android app are visible here (${files.length} file(s) total). If you already pressed "Create test file" in the app with the same Google account, access is per client – option B needs the one-time Google Picker step.`;
+        status(`This site can see ${files.length} file(s).`, "ok");
+      } catch (e) { status(e.message, "err"); }
+    });
+
+    $("create").addEventListener("click", async () => {
+      status("Creating…");
+      try {
+        const stamp = new Date().toISOString().replace("T", " ").slice(0, 19);
+        const name = `DieselScope cross-client test (web) ${stamp}.txt`;
+        const boundary = "ds" + Math.random().toString(36).slice(2);
+        const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+          JSON.stringify({ name, mimeType: "text/plain" }) +
+          `\r\n--${boundary}\r\nContent-Type: text/plain\r\n\r\nCreated by the DieselScope website at ${stamp}.\r\n--${boundary}--\r\n`;
+        const f = await drive("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id", {
+          method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body,
+        });
+        status(`Created "${name}" (id ${f.id}). Now press "List files" in the app.`, "ok");
+      } catch (e) { status(e.message, "err"); }
+    });
+  })();
+  </script>
+</body>
+</html>
