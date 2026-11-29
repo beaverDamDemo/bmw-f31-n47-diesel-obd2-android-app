@@ -22,6 +22,13 @@ Min Android 12 (API 31), target API 37.
 | **Rides** | List of rides → detail with stats, a GPS route preview coloured by RPM/speed/pedal/load/boost, charts, **CSV export**: **Save to…** (system Save screen → Google Drive, phone storage…) or **Share CSV** (e-mail, apps…), delete. |
 | **Diagnostics** | Check engine light status, stored / pending / permanent fault codes with descriptions (common N47 codes built in), freeze frame, clear codes (with confirmation). Raw **terminal** to send ELM327/OBD commands by hand. **Save diagnostic report…** writes one text file (app/phone info, adapter + protocol, PID scan with raw replies, BMW link test, connection events, adapter traffic, crashes) via the system Save screen – e.g. to Google Drive. |
 
+## Ride viewer (desktop)
+`web/` is a static page that shows an exported ride CSV on a map with linked charts: path coloured by any value, hover the map or a chart to see every value at that moment, drag across a chart to zoom (stats and map follow). The file is read only in the browser; nothing is uploaded.
+- **Run locally:** open `web/index.html` in a browser (everything except "Try a sample ride" works from disk), or `python -m http.server -d web` and go to http://localhost:8000.
+- **Online:** `.github/workflows/pages.yml` publishes `web/` to GitHub Pages on every push to `main` that touches it. One-time setup: repo Settings → Pages → Source: **GitHub Actions**. `…/#sample` opens the sample ride directly.
+- Plain HTML + JS, no build step. Leaflet (map, OpenStreetMap tiles) and uPlot (charts) load from a CDN. Names and units come from the CSV's `#` legend, so new values in the app show up in the viewer without changes.
+- `web/sample-ride.csv` is **synthetic** demo data, not a real drive.
+
 ## Updates (GitHub Releases)
 - The app checks the GitHub repo set as `updateRepo` in `gradle.properties` **every time it opens**, and from **App tab → Check for updates**.
   It shows "No updates available" or an "Update available" dialog → **Update now** → download → Android installer (one tap).

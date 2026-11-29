@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DieselScope – Ride viewer</title>
+  <meta name="description" content="See a DieselScope ride on a map with linked charts. The file stays in your browser.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.min.css"
+        integrity="sha384-IfV0B7MIOYuO95kO9G5ySKPz/85zqFNOAs8iy4tkK5zd9izhJAB8b7lHrwYqqmYE" crossorigin="anonymous">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./">
+      <img src="favicon.svg" alt="" width="24" height="24">
+      <span class="word"><b>DIESEL</b><span>SCOPE</span></span>
+    </a>
+    <span class="section">Ride viewer</span>
+    <div class="spacer"></div>
+    <button id="open-another" class="btn ghost" hidden>Open another ride</button>
+  </header>
+
+  <main id="start" class="start">
+    <div id="drop" class="drop" tabindex="0">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+      </svg>
+      <h1>Drop a ride CSV here</h1>
+      <p>Export a ride in the DieselScope app (Rides → ride → Export) and drop the file here.</p>
+      <div class="actions">
+        <label class="btn primary">Choose file
+          <input id="file" type="file" accept=".csv,text/csv" hidden>
+        </label>
+        <button id="sample" class="btn">Try a sample ride</button>
+      </div>
+      <p class="fine">Your file is read only in this browser tab. Nothing is uploaded.</p>
+      <p id="error" class="error" role="alert" hidden></p>
+    </div>
+  </main>
+
+  <main id="viewer" class="viewer" hidden>
+    <div class="ride-head">
+      <h1 id="ride-title"></h1>
+      <span id="ride-sub" class="dim"></span>
+    </div>
+
+    <div class="layout">
+      <div class="col-map">
+        <section class="card map-card">
+          <div class="map-bar">
+            <label for="color-by">Colour path by</label>
+            <select id="color-by"></select>
+            <div class="ramp" aria-hidden="true">
+              <span id="ramp-min"></span><i id="ramp-bar"></i><span id="ramp-max"></span>
+            </div>
+          </div>
+          <div id="map"></div>
+          <p id="no-gps" class="no-gps" hidden>This ride has no GPS positions, so there is no path to show.</p>
+        </section>
+        <section class="card readout-card">
+          <h2>At cursor <span id="readout-time" class="dim"></span></h2>
+          <p id="readout-hint" class="dim">Hover the map or a chart to see every value at that moment.</p>
+          <dl id="readout"></dl>
+        </section>
+      </div>
+
+      <div class="col-charts">
+        <div class="range-bar">
+          <span id="range-label">Whole ride</span>
+          <button id="range-reset" class="btn small" hidden>Show whole ride</button>
+          <span class="dim hint">Drag across a chart to zoom in · double-click to reset</span>
+        </div>
+        <div id="stats" class="stats"></div>
+        <div class="chips-row">
+          <span class="dim">Charts:</span>
+          <div id="chips" class="chips"></div>
+        </div>
+        <div id="charts" class="charts"></div>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.iife.min.js"
+          integrity="sha384-XMP23k7YSCFr13Xrkxh4IO0v1W+8fB6AP+3Vycxphp2Z0V2vocAZHyuGaFCysrtM" crossorigin="anonymous"></script>
+  <!-- Classic scripts (not modules) so the page also works when opened straight from disk. -->
+  <script src="js/csv.js"></script>
+  <script src="js/ride.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
