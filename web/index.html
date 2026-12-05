@@ -79,6 +79,14 @@
           <span class="dim hint">Drag across a chart to zoom in · double-click to reset</span>
         </div>
         <div id="stats" class="stats"></div>
+        <section id="heat-card" class="card heat-card" hidden>
+          <h2>RPM × load <span class="dim">where the engine spent its time · brighter = longer</span></h2>
+          <p id="heat-summary" class="dim"></p>
+          <div class="heat-wrap">
+            <canvas id="heat" aria-label="RPM by engine load heat map"></canvas>
+            <div id="heat-tip" class="heat-tip" hidden></div>
+          </div>
+        </section>
         <div class="chips-row">
           <span class="dim">Charts:</span>
           <div id="chips" class="chips"></div>
@@ -97,6 +105,7 @@
   <script src="js/ride.js"></script>
   <script src="js/map.js"></script>
   <script src="js/charts.js"></script>
+  <script src="js/heatmap.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

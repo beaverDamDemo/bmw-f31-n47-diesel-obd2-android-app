@@ -168,3 +168,15 @@ select {
 .review dt { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); margin-top: 8px; }
 .review dt:first-child { margin-top: 0; }
 .review dd { margin: 2px 0 0; font-size: 14px; line-height: 1.4; }
+
+/* RPM × load heat map */
+.heat-card { padding: 12px 14px; margin-bottom: 14px; }
+.heat-card h2 { font-size: 13px; font-weight: 600; }
+.heat-card h2 .dim { font-weight: 400; margin-left: 6px; }
+.heat-card p { margin: 2px 0 8px; font-size: 12px; }
+.heat-wrap { position: relative; }
+#heat { display: block; width: 100%; height: 240px; cursor: crosshair; }
+.heat-tip {
+  position: absolute; pointer-events: none; white-space: nowrap; font-size: 12px;
+  background: var(--surface); border: 1px solid var(--outline); border-radius: 6px; padding: 3px 8px;
+}

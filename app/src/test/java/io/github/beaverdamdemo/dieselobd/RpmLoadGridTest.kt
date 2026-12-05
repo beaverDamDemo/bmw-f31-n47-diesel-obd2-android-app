@@ -16,7 +16,8 @@ class RpmLoadGridTest {
     @Test
     fun binsCoverTheRangeAndClampOutside() {
         assertEquals(0, RpmLoadGrid.rpmBin(500.0))
-        assertEquals(3, RpmLoadGrid.rpmBin(1300.0)) // 1250–1500
+        assertEquals(8, RpmLoadGrid.rpmBin(1350.0)) // 1300–1400
+        assertEquals(RpmLoadGrid.RPM_BINS - 1, RpmLoadGrid.rpmBin(4999.0))
         assertEquals(RpmLoadGrid.RPM_BINS - 1, RpmLoadGrid.rpmBin(6000.0))
         assertEquals(0, RpmLoadGrid.rpmBin(450.0))
         assertEquals(9, RpmLoadGrid.loadBin(100.0)) // 100 % goes in the top row
@@ -33,8 +34,8 @@ class RpmLoadGridTest {
         assertEquals(90.0, g.totalS, 0.6)
         assertEquals(60.0, g.at(RpmLoadGrid.rpmBin(830.0), 3), 0.01)
         val (r, l, share) = g.busiest()!!
-        assertEquals(1, r); assertEquals(3, l); assertEquals(2.0 / 3, share, 0.01)
-        assertTrue(g.summary()!!.startsWith("Most time: 750–1000 rpm at 30–40 % load (67 %)"))
+        assertEquals(3, r); assertEquals(3, l); assertEquals(2.0 / 3, share, 0.01)
+        assertTrue(g.summary()!!.startsWith("Most time: 800–900 rpm at 30–40 % load (67 %)"))
     }
 
     @Test

@@ -4,7 +4,7 @@ import io.github.beaverdamdemo.dieselobd.obd.Pids
 
 /**
  * Time spent in each RPM × engine-load cell: where the engine works most of the time.
- * RPM in 250 rpm columns from 500 to 5000, load (PID 0x04) in 10 % rows. Immutable: [plus]
+ * RPM in 100 rpm columns from 500 to 5000, load (PID 0x04) in 10 % rows. Immutable: [plus]
  * returns a new grid, so it can sit in a StateFlow.
  *
  * Pure logic, no Android: covered by unit tests.
@@ -14,8 +14,8 @@ class RpmLoadGrid private constructor(private val seconds: DoubleArray) {
 
     companion object {
         const val RPM_MIN = 500.0
-        const val RPM_STEP = 250.0
-        const val RPM_BINS = 18 // 500 .. 5000
+        const val RPM_STEP = 100.0
+        const val RPM_BINS = 45 // 500 .. 5000
         const val LOAD_STEP = 10.0
         const val LOAD_BINS = 10 // 0 .. 100 %
         val RPM_MAX = RPM_MIN + RPM_STEP * RPM_BINS
@@ -72,7 +72,7 @@ class RpmLoadGrid private constructor(private val seconds: DoubleArray) {
         return s / totalS
     }
 
-    /** One-line summary, e.g. "Most time: 1250–1500 rpm at 20–30 % load (18 %) · 80 %+ load: 3 % of the time". */
+    /** One-line summary, e.g. "Most time: 1300–1400 rpm at 20–30 % load (18 %) · 80 %+ load: 3 % of the time". */
     fun summary(): String? {
         val (r, l, share) = busiest() ?: return null
         return "Most time: %s at %s (%.0f %%) · 80 %%+ load: %.0f %% of the time".format(

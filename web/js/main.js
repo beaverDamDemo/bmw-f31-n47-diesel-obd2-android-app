@@ -12,7 +12,7 @@
   const fmt = RideCharts.fmt;
 
   let ride = null, panels = [], range = null; // range = [i0, i1] or null for the whole ride
-  let mapView = null, chartStack = null;
+  let mapView = null, chartStack = null, heatView = null;
 
   // ---------- loading ----------
 
@@ -96,11 +96,13 @@
 
     if (!mapView) {
       mapView = new RideMap.RideMapView($("map"));
-      mapView.onHover = (i) => { chartStack.showIndex(i); mapView.showIndex(i); showReadout(i); };
+      mapView.onHover = (i) => { chartStack.showIndex(i); mapView.showIndex(i); heatView.showIndex(i); showReadout(i); };
     }
+    if (!heatView) heatView = new RpmLoadMap.View($("heat-card"), $("heat"), $("heat-summary"), $("heat-tip"));
+    heatView.showIndex(null);
     if (!chartStack) {
       chartStack = new RideCharts.ChartStack(el.charts, {
-        onCursor: (i) => { mapView.showIndex(i); showReadout(i); },
+        onCursor: (i) => { mapView.showIndex(i); heatView.showIndex(i); showReadout(i); },
         onRange: (r) => setRange(r ? [RideStats.indexAt(ride, r[0]), RideStats.indexAt(ride, r[1])] : null, false),
       });
     }
@@ -175,6 +177,7 @@
       el.rangeLabel.textContent = "Whole ride";
     }
     renderStats();
+    heatView.setRange(ride, ...(r || [0, ride.n - 1]));
   }
   el.rangeReset.addEventListener("click", () => setRange(null, true));
 
