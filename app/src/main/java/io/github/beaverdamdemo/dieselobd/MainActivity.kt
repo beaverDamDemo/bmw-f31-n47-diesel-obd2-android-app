@@ -3,7 +3,10 @@ package io.github.beaverdamdemo.dieselobd
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -117,31 +120,39 @@ private fun AskToEnableBluetooth(permissionsAnswered: Int) {
     val auto by ObdManager.autoConnect.collectAsStateWithLifecycle()
     val stopped by ObdManager.userStopped.collectAsStateWithLifecycle()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        ObdManager.systemPromptOpen = false
         ObdManager.refreshBluetoothState()
     }
     LaunchedEffect(btOn, auto, stopped, permissionsAnswered) {
         if (btOn || !auto || stopped || ObdManager.askedToEnableBluetooth) return@LaunchedEffect
         if (ObdManager.lastDeviceAddress == null || !ObdManager.hasBluetoothPermission()) return@LaunchedEffect
         ObdManager.askedToEnableBluetooth = true
+        ObdManager.systemPromptOpen = true
         runCatching { launcher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+            .onFailure { ObdManager.systemPromptOpen = false }
     }
 }
 
 @Composable
 private fun PermissionRequester(onResult: () -> Unit) {
+    val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        ObdManager.systemPromptOpen = false
         ObdManager.onPermissionsChanged()
         onResult()
     }
     LaunchedEffect(Unit) {
-        launcher.launch(
-            arrayOf(
-                Manifest.permission.BLUETOOTH_CONNECT,
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-                Manifest.permission.POST_NOTIFICATIONS,
-            )
-        )
+        // Only ask when something is missing: an "instant" answer for already-granted
+        // permissions used to arrive while the Bluetooth prompt was open and caused a second one.
+        val missing = arrayOf(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return@LaunchedEffect
+        ObdManager.systemPromptOpen = true
+        launcher.launch(missing.toTypedArray())
     }
 }
 

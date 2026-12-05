@@ -249,6 +249,12 @@ object ObdManager {
     /** The "turn on Bluetooth?" prompt is shown at most once each time the app comes to the front. */
     var askedToEnableBluetooth = false
 
+    /**
+     * True while one of our system prompts (turn on Bluetooth, permissions) is open. Coming back
+     * from it is not "opening the app again", so the Bluetooth prompt must not be re-armed then.
+     */
+    @Volatile var systemPromptOpen = false
+
     /** When true, every polling command is also written to the terminal log (debugging). */
     @Volatile var logPollingTraffic = false
 
@@ -353,12 +359,20 @@ object ObdManager {
     /** Called from the activity's onStart/onStop: auto-connect only runs while the app is on screen. */
     fun setAppVisible(visible: Boolean) {
         appVisible = visible
+        if (visible) {
+            RideNotifier.cancel(app)
+            // Re-arm the Bluetooth prompt only for a real return to the app, not for coming back
+            // from our own system prompt (on some phones that briefly stops the activity).
+            if (systemPromptOpen) systemPromptOpen = false else askedToEnableBluetooth = false
+        }
+        restartAutoConnect(visible)
+    }
+
+    private fun restartAutoConnect(run: Boolean) {
         autoJob?.cancel()
         autoJob = null
         _autoRetryAt.value = null
-        if (!visible) return
-        RideNotifier.cancel(app)
-        askedToEnableBluetooth = false
+        if (!run) return
         autoFailures = 0
         refreshBluetoothState()
         autoJob = scope.launch { autoConnectLoop() }
@@ -367,7 +381,9 @@ object ObdManager {
     /** Re-evaluates auto-connect after permissions were granted. */
     fun onPermissionsChanged() {
         refreshBluetoothState()
-        if (autoJob != null) setAppVisible(true)
+        // Restart auto-connect only. Going through setAppVisible() here re-armed the Bluetooth
+        // prompt, so the app asked to turn on Bluetooth twice at every start.
+        if (autoJob != null) restartAutoConnect(true)
     }
 
     private suspend fun autoConnectLoop() {
