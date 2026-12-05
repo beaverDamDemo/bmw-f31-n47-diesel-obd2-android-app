@@ -21,6 +21,9 @@ import io.github.beaverdamdemo.dieselobd.data.RideDatabase
 import io.github.beaverdamdemo.dieselobd.data.RideReview
 import io.github.beaverdamdemo.dieselobd.data.RpmLoadGrid
 import io.github.beaverdamdemo.dieselobd.obd.BluetoothClassicTransport
+import io.github.beaverdamdemo.dieselobd.obd.BmwModuleResult
+import io.github.beaverdamdemo.dieselobd.obd.BmwModuleScanner
+import io.github.beaverdamdemo.dieselobd.obd.BmwUds
 import io.github.beaverdamdemo.dieselobd.data.Sample
 import io.github.beaverdamdemo.dieselobd.debug.DebugLog
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
@@ -634,6 +637,30 @@ object ObdManager {
         DebugLog.bmwTest = (listOf("Verdict: $verdict", "") + exchange).joinToString("\n")
         DebugLog.event("BMW link test: $verdict")
         verdict
+    }
+
+    /**
+     * Asks the main BMW modules (engine, gearbox, cluster, …) to identify themselves. Read-only:
+     * see [BmwModuleScanner]. Every exchange goes to the terminal log and the diagnostic report.
+     */
+    suspend fun bmwModuleScan(progress: (String) -> Unit): List<BmwModuleResult> = withPollingPaused { e ->
+        appendNote("# BMW module scan (read-only: 3E 00 and 22 xx xx only)")
+        val exchange = mutableListOf<String>()
+        val scanner = BmwModuleScanner(e) { cmd, r ->
+            appendTerminal(cmd, r)
+            exchange += "$cmd  →  ${r.joinToString(" | ").ifEmpty { "(empty)" }}"
+        }
+        try {
+            val results = scanner.scan(progress)
+            val summary = BmwUds.summary(results)
+            appendNote("# " + summary.lineSequence().first())
+            DebugLog.bmwModules = (listOf(summary, "") + exchange).joinToString("\n")
+            DebugLog.event("BMW module scan: ${results.count { it.answered }}/${results.size} modules answered")
+            results
+        } catch (ex: BmwModuleScanner.NotSupportedException) {
+            DebugLog.bmwModules = (listOf("Not possible: ${ex.message}", "") + exchange).joinToString("\n")
+            throw ex
+        }
     }
 
     /** Re-runs the PID probe (Data tab button). */

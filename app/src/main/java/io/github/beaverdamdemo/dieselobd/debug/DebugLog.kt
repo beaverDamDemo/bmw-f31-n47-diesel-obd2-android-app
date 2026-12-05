@@ -27,6 +27,9 @@ object DebugLog {
     /** Result of the last BMW engine link test: verdict followed by the full exchange. */
     @Volatile var bmwTest: String? = null
 
+    /** Result of the last BMW module scan: summary followed by the full exchange. */
+    @Volatile var bmwModules: String? = null
+
     private fun now(): String = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
 
     fun event(text: String) = synchronized(lock) {

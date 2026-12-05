@@ -81,6 +81,9 @@ object DiagnosticReport {
         section("BMW engine link test")
         appendLine(DebugLog.bmwTest ?: "(not run in this app session)")
 
+        section("BMW module scan")
+        appendLine(DebugLog.bmwModules ?: "(not run in this app session)")
+
         section("Connection events")
         DebugLog.events().ifEmpty { listOf("(none)") }.forEach { appendLine(it) }
 

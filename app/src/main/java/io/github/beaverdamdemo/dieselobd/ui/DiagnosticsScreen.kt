@@ -114,6 +114,7 @@ fun DiagnosticsScreen() {
         OutlinedButton(enabled = connected && busy == null, onClick = {
             run("Testing BMW link…") { message = ObdManager.bmwLinkTest() }
         }) { Text("BMW engine link test") }
+        BmwModuleScanSection(enabled = connected && busy == null, onBusy = { busy = it })
         busy?.let { Text(it, color = AppColors.Accent) }
         message?.let { Text(it, color = AppColors.Warn) }
 

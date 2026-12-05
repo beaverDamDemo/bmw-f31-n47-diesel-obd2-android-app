@@ -21,6 +21,13 @@ class DemoTransport : ObdTransport {
     private val startMs = System.currentTimeMillis()
     private var codesCleared = false
 
+    // BMW extended addressing state (module scan).
+    private var headers = false
+    private var spaces = false
+    private var bmwTarget: Int? = null
+    /** Simulated BMW modules that answer; the others stay silent like an absent module. */
+    private val bmwModules = setOf(0x10, 0x12, 0x18, 0x29, 0x40, 0x60)
+
     // Codes the simulated car has stored, as raw DTC bytes.
     private val storedDtcs = listOf(0x04 to 0x01, 0x24 to 0x63) // P0401, P2463
     private val pendingDtcs = listOf(0x02 to 0x99)               // P0299
@@ -104,6 +111,12 @@ class DemoTransport : ObdTransport {
 
     private fun respond(cmd: String): String {
         if (cmd.startsWith("AT")) return when {
+            cmd == "ATH1" -> { headers = true; "OK" }
+            cmd == "ATH0" -> { headers = false; "OK" }
+            cmd == "ATS1" -> { spaces = true; "OK" }
+            cmd == "ATS0" -> { spaces = false; "OK" }
+            cmd == "ATCEA" -> { bmwTarget = null; "OK" }
+            cmd.startsWith("ATCEA") -> { bmwTarget = cmd.removePrefix("ATCEA").toIntOrNull(16); "OK" }
             cmd == "ATZ" -> "\r\rELM327 v1.5"
             cmd == "ATRV" -> "%.1fV".format(13.8 + 0.3 * sin(t() / 7))
             cmd == "ATDPN" -> "A6"
@@ -111,6 +124,7 @@ class DemoTransport : ObdTransport {
             else -> "OK"
         }
         if (!cmd.all { it.isDigit() || it in 'A'..'F' }) return "?"
+        bmwTarget?.let { return bmwRespond(it, cmd) }
 
         val mode = cmd.take(2)
         return when (mode) {
@@ -121,6 +135,31 @@ class DemoTransport : ObdTransport {
             "0A" -> dtcResponse(0x4A, emptyList())
             "04" -> { codesCleared = true; "44" }
             else -> "NO DATA"
+        }
+    }
+
+    /** Answers like a BMW module on CAN 0x600 + address (extended address F1 = tester). */
+    private fun bmwRespond(target: Int, cmd: String): String {
+        if (target !in bmwModules) return "NO DATA"
+        val payload: List<Int> = when (cmd) {
+            "3E00" -> listOf(0x7E, 0x00)
+            "22F190" -> listOf(0x62, 0xF1, 0x90) + "WBA8K1100DEMO0000".map { it.code }
+            "22F187" -> if (target == 0x60) listOf(0x7F, 0x22, 0x31) else listOf(0x62, 0xF1, 0x87) + "85%05d".format(target * 131).map { it.code }
+            "22F18C" -> listOf(0x62, 0xF1, 0x8C, 0x00, 0x12, 0x34, target, 0x56)
+            "22F189" -> listOf(0x62, 0xF1, 0x89) + "DEMO_1.0".map { it.code }
+            else -> listOf(0x7F, cmd.take(2).toInt(16), 0x11)
+        }
+        // ISO-TP with extended addressing: F1 + PCI + up to 6 data bytes (first frame: 5).
+        val frames = ArrayList<List<Int>>()
+        if (payload.size <= 6) frames += listOf(payload.size) + payload
+        else {
+            frames += listOf(0x10 or (payload.size shr 8), payload.size and 0xFF) + payload.take(5)
+            payload.drop(5).chunked(6).forEachIndexed { i, c -> frames += listOf(0x20 or ((i + 1) and 0x0F)) + c }
+        }
+        val sep = if (spaces) " " else ""
+        return frames.joinToString("\r") { f ->
+            val bytes = (listOf(0xF1) + f).joinToString(sep) { "%02X".format(it) }
+            if (headers) "%03X".format(0x600 + target) + sep + bytes else bytes
         }
     }
 
