@@ -94,6 +94,12 @@ class DemoTransport : ObdTransport {
         return max(800.0, s * gearRatio(s))
     }
 
+    /** Warms up to ~450 °C; minutes 3–6 of every 10 simulate a DPF regeneration (~600 °C). */
+    private fun dpfTemp(p: Double): Double {
+        val normal = min(450.0, 150 + t() * 2 + p * 200)
+        return if ((t() % 600.0) in 180.0..360.0) 600.0 + 20 * sin(t() / 7) else normal
+    }
+
     private fun coolant(): Double = min(90.0, 20.0 + t() * 0.8)
 
     private fun respond(cmd: String): String {
@@ -154,14 +160,15 @@ class DemoTransport : ObdTransport {
             0x2C -> intArrayOf(((1 - p) * 0.4 * 255).roundToInt())
             0x33 -> intArrayOf(98)
             0x46 -> intArrayOf(12 + 40)
-            0x49 -> intArrayOf((p * 0.8 * 255 + 30).roundToInt().coerceAtMost(255))
-            0x4A -> intArrayOf((p * 0.4 * 255 + 15).roundToInt())
+            // Like the real car: raw 37 (14.5 %) released, 204 (80 %) floored.
+            0x49 -> intArrayOf((37 + p * (204 - 37)).roundToInt().coerceIn(37, 204))
+            0x4A -> intArrayOf((37 + p * (204 - 37)).roundToInt().coerceIn(37, 204))
             0x5C -> intArrayOf((min(95.0, 15 + t() * 0.6) + 40).roundToInt())
             0x5E -> ((0.8 + p * 14) * 20).roundToInt().let { intArrayOf(it shr 8, it and 0xFF) }
             0x5D -> ((210 + 2 + p * 18) * 128).roundToInt().let { intArrayOf(it shr 8, it and 0xFF) }
             0x61 -> intArrayOf((125 + p * 90).roundToInt())
             0x62 -> intArrayOf((125 + p * 80).roundToInt())
-            0x7C -> ((min(450.0, 150 + t() * 2 + p * 200) + 40) * 10).roundToInt().let { intArrayOf(0x01, it shr 8, it and 0xFF, 0, 0) }
+            0x7C -> ((dpfTemp(p) + 40) * 10).roundToInt().let { intArrayOf(0x01, it shr 8, it and 0xFF, 0, 0) }
             0x6D -> {
                 val cmd = ((300 + p * 1200) * 10).roundToInt()
                 val act = (cmd * 0.98).roundToInt()

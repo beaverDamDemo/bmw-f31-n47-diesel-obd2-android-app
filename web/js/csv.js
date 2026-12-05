@@ -16,6 +16,8 @@ const RideCsv = (() => {
   // "key = Name [unit] – description (source)"; unit and the "NO DATA" note are optional.
   const LEGEND_RE = /^(\S+) = (.*?)(?: \[([^\]]*)\])?( – NO DATA IN THIS RIDE)? – (.*)$/;
   const TEXT_COLUMNS = new Set(["time_iso"]);
+  // "Review – Throttle: avg 17 % pedal while moving · …" (app's end-of-ride drive review).
+  const REVIEW_RE = /^Review – ([^:]+): (.*)$/;
 
   function parseLegendLine(line, docs) {
     const m = LEGEND_RE.exec(line);
@@ -30,6 +32,7 @@ const RideCsv = (() => {
   /**
    * @returns {{
    *   title: string, columns: string[], docs: Object<string, object>,
+   *   review: {title: string, text: string}[],  // empty for rides exported before the review existed
    *   n: number, t: number[],            // t = unix seconds (uPlot's time unit)
    *   cols: Object<string, (number|null)[]>
    * }}
@@ -38,6 +41,7 @@ const RideCsv = (() => {
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     const lines = text.split(/\r?\n/);
     const docs = {};
+    const review = [];
     let title = "";
     let i = 0;
     for (; i < lines.length; i++) {
@@ -47,7 +51,9 @@ const RideCsv = (() => {
         break;
       }
       const body = line.replace(/^#\s?/, "");
+      const rv = REVIEW_RE.exec(body);
       if (!title && body.startsWith("DieselScope")) title = body;
+      else if (rv) review.push({ title: rv[1], text: rv[2] });
       else parseLegendLine(body, docs);
     }
     if (i >= lines.length) throw new Error("No data table found in this file.");
@@ -77,7 +83,7 @@ const RideCsv = (() => {
     if (n === 0) throw new Error("The file has a header but no samples.");
 
     const t = cols.t_ms.map((ms) => ms / 1000);
-    return { title, columns, docs, n, t, cols };
+    return { title, columns, docs, review, n, t, cols };
   }
 
   return { parse };

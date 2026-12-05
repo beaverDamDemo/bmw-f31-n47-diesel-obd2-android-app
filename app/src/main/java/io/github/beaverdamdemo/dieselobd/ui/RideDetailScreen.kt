@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import io.github.beaverdamdemo.dieselobd.ObdManager
 import io.github.beaverdamdemo.dieselobd.data.CsvExporter
 import io.github.beaverdamdemo.dieselobd.data.Ride
+import io.github.beaverdamdemo.dieselobd.data.RideReview
 import io.github.beaverdamdemo.dieselobd.data.Sample
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Pids
@@ -70,6 +71,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var ride by remember { mutableStateOf<Ride?>(null) }
     var samples by remember { mutableStateOf<List<Sample>?>(null) }
+    var review by remember { mutableStateOf<RideReview?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var routeKey by remember { mutableStateOf(Pids.RPM.key) }
     var saving by remember { mutableStateOf(false) }
@@ -100,6 +102,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
         withContext(Dispatchers.IO) {
             ride = ObdManager.db.ride(rideId)
             samples = ObdManager.db.samples(rideId)
+            review = samples?.let { RideReview.from(it) }
         }
     }
 
@@ -130,7 +133,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             ),
             fontSize = 13.sp, color = AppColors.Dim,
         )
-        averages(s)?.let { Text(it, fontSize = 13.sp, color = AppColors.Dim) }
+        review?.let { DriveReviewPanel(it, Modifier.fillMaxWidth().panel(10.dp).padding(10.dp)) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
@@ -198,17 +201,4 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
-}
-
-private fun averages(s: List<Sample>): String? {
-    fun avg(key: String) = s.mapNotNull { it.values[key] }.takeIf { it.isNotEmpty() }?.average()
-    val moving = s.filter { (it.values[Pids.SPEED.key] ?: 0.0) > 3 }
-    val avgSpeedMoving = moving.mapNotNull { it.values[Pids.SPEED.key] }.takeIf { it.isNotEmpty() }?.average()
-    val parts = listOfNotNull(
-        avgSpeedMoving?.let { "avg moving speed %.0f km/h".format(it) },
-        avg(Pids.RPM.key)?.let { "avg rpm %.0f".format(it) },
-        avg(Pids.PEDAL.key)?.let { "avg pedal %.0f%%".format(it) },
-        avg(Pids.FUEL_RATE.key)?.let { "avg fuel %.1f L/h".format(it) },
-    )
-    return parts.takeIf { it.isNotEmpty() }?.joinToString("  •  ")
 }

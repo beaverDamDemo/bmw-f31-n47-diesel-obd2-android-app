@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
+import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.obd.SAMPLE_VALUE_KEYS
 
 data class Ride(
@@ -71,6 +73,16 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         for (key in SAMPLE_VALUE_KEYS) {
             if ("v_$key" !in existing) db.execSQL("ALTER TABLE samples ADD COLUMN v_$key REAL")
         }
+        if (oldVersion < 7) {
+            // v7: pedal stored as % of pedal travel (0 = released, 100 = floored) instead of the
+            // raw sensor value (~14.5 released, ~80 floored). Same formula as Pids.pedalTravel.
+            for (key in listOf("pedal", "pedal_e")) {
+                db.execSQL(
+                    "UPDATE samples SET v_$key = MAX(0.0, MIN(100.0, (v_$key - ${Pids.PEDAL_RAW_RELEASED}) * 100.0 / " +
+                        "(${Pids.PEDAL_RAW_FLOORED} - ${Pids.PEDAL_RAW_RELEASED}))) WHERE v_$key IS NOT NULL"
+                )
+            }
+        }
         if (oldVersion < 3) {
             // v3: pressures are stored in bar instead of kPa.
             for (key in listOf("map", "baro", "boost_act", "map_hires", "dpf_dp")) {
@@ -121,6 +133,26 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
             maxRpm?.let { put("max_rpm", it) }
         }, "id = ?", arrayOf(rideId.toString()))
     }
+
+    /**
+     * Marks samples recorded during a gear change. The window is widened by half a sample
+     * interval on each side so even a 0.2 s automatic shift flags the nearest sample.
+     */
+    fun markGearShift(rideId: Long, startMs: Long, endMs: Long, direction: Int, padMs: Long) {
+        writableDatabase.execSQL(
+            "UPDATE samples SET v_gear_shift = ? WHERE ride_id = ? AND t_ms BETWEEN ? AND ?",
+            arrayOf<Any>(direction.toDouble(), rideId, startMs - padMs, endMs + padMs),
+        )
+    }
+
+    /** Deletes the samples after [lastMs] (e.g. minutes of standing still before an automatic stop). */
+    fun trimRide(rideId: Long, lastMs: Long) {
+        writableDatabase.delete("samples", "ride_id = ? AND t_ms > ?", arrayOf(rideId.toString(), lastMs.toString()))
+    }
+
+    fun sampleCount(rideId: Long): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM samples WHERE ride_id = ?", arrayOf(rideId.toString()))
+            .use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 
     /** Closes rides that were never finished (app killed while recording). */
     fun repairUnfinishedRides() {
@@ -192,7 +224,19 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
     private fun Cursor.longOrNull(i: Int): Long? = if (isNull(i)) null else getLong(i)
 
     companion object {
+        /** Counts runs of non-zero flags: 0,1,1,0,-1,0 = 2 shifts. */
+        fun countShifts(flags: List<Double?>): Int {
+            var n = 0
+            var prev = 0.0
+            for (f in flags) {
+                val v = f ?: 0.0
+                if (v != 0.0 && v != prev) n++
+                prev = v
+            }
+            return n
+        }
+
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 5 // 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target
+        const val VERSION = 7 // 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %
     }
 }

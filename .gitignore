@@ -19,3 +19,7 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+
+# Ride exports and Windows folder settings (personal data / not source)
+ride_*.csv
+desktop.ini

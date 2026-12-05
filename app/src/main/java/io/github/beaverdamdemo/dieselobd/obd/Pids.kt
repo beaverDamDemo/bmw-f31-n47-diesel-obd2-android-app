@@ -29,11 +29,21 @@ class Pid(
 }
 
 object Pids {
+    /**
+     * The pedal sensors report a raw position of ~14.5 % when released and ~80 % when floored
+     * (measured on the F31: exactly 14.51 and 80.00). Shown and recorded as 0–100 % of pedal travel.
+     */
+    const val PEDAL_RAW_RELEASED = 14.5
+    const val PEDAL_RAW_FLOORED = 80.0
+
+    fun pedalTravel(raw: Double): Double =
+        ((raw - PEDAL_RAW_RELEASED) / (PEDAL_RAW_FLOORED - PEDAL_RAW_RELEASED) * 100.0).coerceIn(0.0, 100.0)
+
     // Fast: what you need to see how the car is being driven right now.
     val RPM = Pid("rpm", 0x0C, "RPM", "rpm", 2, 0, PollRate.FAST) { (it[0] * 256 + it[1]) / 4.0 }
     val SPEED = Pid("speed", 0x0D, "Speed", "km/h", 1, 0, PollRate.FAST) { it[0].toDouble() }
     /** Accelerator pedal position D. On a diesel this is the "throttle" that reflects your foot. */
-    val PEDAL = Pid("pedal", 0x49, "Pedal", "%", 1, 0, PollRate.FAST) { it[0] * 100.0 / 255.0 }
+    val PEDAL = Pid("pedal", 0x49, "Pedal", "%", 1, 0, PollRate.FAST) { pedalTravel(it[0] * 100.0 / 255.0) }
     val LOAD = Pid("load", 0x04, "Load", "%", 1, 0, PollRate.FAST) { it[0] * 100.0 / 255.0 }
     /** Intake manifold absolute pressure (bar, absolute). Boost = MAP - BARO. */
     val MAP = Pid("map", 0x0B, "MAP", "bar", 1, 2, PollRate.FAST) { it[0] / 100.0 }
@@ -63,7 +73,7 @@ object Pids {
     val LAMBDA_CMD = Pid("lambda_cmd", 0x44, "Lambda cmd", "λ", 2, 2, PollRate.MEDIUM) { (it[0] * 256 + it[1]) * 2.0 / 65536.0 }
     val REL_THROTTLE = Pid("rel_throttle", 0x45, "Rel. throttle", "%", 1, 0, PollRate.MEDIUM) { it[0] * 100.0 / 255.0 }
     val THROTTLE_B = Pid("throttle_b", 0x47, "Throttle B", "%", 1, 0, PollRate.MEDIUM) { it[0] * 100.0 / 255.0 }
-    val PEDAL_E = Pid("pedal_e", 0x4A, "Pedal E", "%", 1, 0, PollRate.MEDIUM) { it[0] * 100.0 / 255.0 }
+    val PEDAL_E = Pid("pedal_e", 0x4A, "Pedal E", "%", 1, 0, PollRate.MEDIUM) { pedalTravel(it[0] * 100.0 / 255.0) }
     val THROTTLE_CMD = Pid("throttle_cmd", 0x4C, "Throttle cmd", "%", 1, 0, PollRate.MEDIUM) { it[0] * 100.0 / 255.0 }
     val EGR_ERR = Pid("egr_err", 0x2D, "EGR error", "%", 1, 0, PollRate.MEDIUM) { it[0] * 100.0 / 128.0 - 100.0 }
     /** Multi-sensor PID: A = sensors present, D-E = actual boost pressure A. */
@@ -152,7 +162,8 @@ object Pids {
      * How old a value may be before it counts as stale. Slow PIDs (temperatures, counters) are
      * only read every 10th/50th cycle, so they need a much longer allowance than RPM or speed.
      */
-    fun maxAgeMs(key: String): Long = when (byKey(key)?.rate) {
+    fun maxAgeMs(key: String): Long = if (key == DerivedKeys.VOLTAGE) 20_000L else when (byKey(key)?.rate) {
+        // Battery voltage (ATRV) is read every 10th cycle like the SLOW PIDs.
         PollRate.SLOW -> 20_000L
         PollRate.RARE -> 120_000L
         else -> 3_000L
@@ -167,6 +178,13 @@ object DerivedKeys {
     const val BOOST_TARGET = "boost_target"
     /** Battery voltage measured by the ELM327 adapter (ATRV). */
     const val VOLTAGE = "voltage"
+    /** Engine rpm divided by vehicle speed: constant within a gear, so each gear is a flat step. */
+    const val RPM_PER_KMH = "rpm_per_kmh"
+    /** Gear change in progress: 1 = upshift, -1 = downshift, 0 = none. See [GearShiftDetector]. */
+    const val GEAR_SHIFT = "gear_shift"
+
+    /** Values stored as whole numbers (flags); exported without decimals. */
+    val INTEGER_KEYS = setOf(GEAR_SHIFT)
 }
 
 /** Topic groups used to order and label values everywhere (Live, Data, ride charts, CSV, report). */
@@ -187,7 +205,9 @@ enum class ValueGroup(val label: String) {
  */
 object ValueOrder {
     val GROUPS: List<Pair<ValueGroup, List<String>>> = listOf(
-        ValueGroup.ENGINE to listOf("rpm", "speed", "pedal", "load", "torque_act", "torque_demand", "abs_load", "pedal_e"),
+        ValueGroup.ENGINE to listOf(
+            "rpm", "speed", "gear_shift", "rpm_per_kmh", "pedal", "load", "torque_act", "torque_demand", "abs_load", "pedal_e",
+        ),
         ValueGroup.AIR to listOf(
             "boost", "boost_target", "boost_cmd", "boost_act", "map", "map_hires", "baro", "maf",
             "vgt_cmd", "vgt_act", "turbo_rpm", "iat", "cac_temp",

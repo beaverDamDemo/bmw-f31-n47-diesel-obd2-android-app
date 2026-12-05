@@ -159,6 +159,10 @@ fun LiveScreen() {
     val (tiles, extras) = remember(pidInfo) { chooseTiles(pidInfo) }
     val btOn by ObdManager.bluetoothOn.collectAsStateWithLifecycle()
     val retryAt by ObdManager.autoRetryAt.collectAsStateWithLifecycle()
+    val autoRec by ObdManager.autoRecord.collectAsStateWithLifecycle()
+    val stopMin by ObdManager.autoStopMinutes.collectAsStateWithLifecycle()
+    val lastShift by ObdManager.lastShift.collectAsStateWithLifecycle()
+    val dpf by ObdManager.dpfRegen.collectAsStateWithLifecycle()
     var showPicker by remember { mutableStateOf(false) }
     var infoKey by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -197,6 +201,7 @@ fun LiveScreen() {
         val retryInS = retryAt?.let { ((it - now + 999) / 1000).coerceAtLeast(0) }
         StatusBar(conn.state, conn.device, conn.message, conn.protocol, hz, gps.enabled, gps.hasFix, gps.accuracyM, btOn, retryInS)
         Spacer(Modifier.height(4.dp))
+        if (conn.state == ConnState.CONNECTED || conn.reconnecting) DpfBanner(dpf, now)
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // 12 tiles: 2 x 6 in portrait, 4 x 3 in landscape.
@@ -221,6 +226,7 @@ fun LiveScreen() {
         Spacer(Modifier.height(4.dp))
         ExtrasLine(extras, live, now, warmupText(warmup, now, conn.state == ConnState.CONNECTED)) { infoKey = it }
         Spacer(Modifier.height(4.dp))
+        RecordHint(conn.state == ConnState.CONNECTED, rec, autoRec, stopMin, lastShift, now)
 
         // Controls
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -329,7 +335,7 @@ private fun ValueTile(spec: TileSpec, v: LiveValue?, now: Long, supported: Boole
         // Value font fills the tile: limited by height (minus the label line) and by width
         // (reserve room for 4 digits so the size doesn't jump as values change, plus the unit).
         val labelH = 14.dp
-        val unitW = (spec.unit.length * 8 + 8).dp
+        val unitW = (spec.unit.length * 11 + 8).dp // ~ width of the 16 sp unit text
         val chars = maxOf(text.length, 4)
         val byHeight = (maxHeight - labelH) * 0.92f
         val byWidth = (maxWidth - unitW) / (chars * 0.62f)
@@ -346,7 +352,7 @@ private fun ValueTile(spec: TileSpec, v: LiveValue?, now: Long, supported: Boole
                 fontFamily = FontFamily.Monospace, color = color, maxLines = 1, softWrap = false,
             )
             Spacer(Modifier.width(3.dp))
-            Text(spec.unit, fontSize = 11.sp, lineHeight = 12.sp, color = AppColors.Dim, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
+            Text(spec.unit, fontSize = 16.sp, lineHeight = 18.sp, color = AppColors.Dim, maxLines = 1, modifier = Modifier.padding(bottom = 5.dp))
         }
     }
 }
@@ -356,8 +362,8 @@ private fun warmupText(w: WarmupStatus, now: Long, connected: Boolean): String? 
     if (!connected && w.warmAfterS == null) return null
     fun mmss(s: Long) = "%d:%02d".format(s / 60, s % 60)
     val t = when {
-        w.warmAfterS != null -> "Warm(88°C) after ${mmss(w.warmAfterS)}"
-        w.alreadyWarm -> "Warm(88°C) at connect"
+        w.warmAfterS != null -> "Warm(${ObdManager.WARM_COOLANT_C.toInt()}°C) after ${mmss(w.warmAfterS)}"
+        w.alreadyWarm -> "Warm(${ObdManager.WARM_COOLANT_C.toInt()}°C) at connect"
         w.startMs != null -> "Warm-up ${mmss(((now - w.startMs) / 1000).coerceAtLeast(0))}"
         else -> return null
     }
@@ -465,4 +471,70 @@ private fun DevicePickerDialog(onDismiss: () -> Unit, btOn: Boolean, onEnableBlu
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** One small line: what automatic recording will do, gear changes so far, and a flash on each shift. */
+@Composable
+private fun RecordHint(
+    connected: Boolean,
+    rec: io.github.beaverdamdemo.dieselobd.RecordingStatus?,
+    autoRec: Boolean,
+    stopMin: Int,
+    lastShift: io.github.beaverdamdemo.dieselobd.obd.GearShift?,
+    now: Long,
+) {
+    val shiftFlash = lastShift?.takeIf { now - it.endMs < 3_500 }
+    val text = buildList {
+        when {
+            rec == null && autoRec && connected -> add("Recording starts automatically when the car moves")
+            rec != null && autoRec -> add("Stops by itself after $stopMin min standing")
+        }
+        if (rec != null) add("${rec.gearShifts} gear changes")
+    }.joinToString("  •  ")
+    if (text.isEmpty() && shiftFlash == null) {
+        Spacer(Modifier.height(4.dp))
+        return
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, fontSize = 11.sp, color = AppColors.Dim, modifier = Modifier.weight(1f), maxLines = 1)
+        if (shiftFlash != null) {
+            Text(
+                if (shiftFlash.direction > 0) "▲ SHIFT UP" else "▼ SHIFT DOWN",
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppColors.Accent,
+            )
+        }
+    }
+}
+
+/**
+ * DPF regeneration warning: while one is running, and for 2 minutes after it finished.
+ * Switching the engine off mid-regeneration leaves soot in the filter; repeated, it clogs.
+ */
+@Composable
+private fun DpfBanner(dpf: io.github.beaverdamdemo.dieselobd.obd.DpfRegenStatus, now: Long) {
+    val source = if (dpf.fromDpfSensor) "DPF" else "catalyst"
+    val start = dpf.startMs
+    val lastEnd = dpf.lastEndMs
+    val (title, detail, color) = when {
+        dpf.active && start != null -> Triple(
+            "⚠ DPF REGENERATION",
+            "Running ${formatDuration(now - start)} · ${dpf.tempC?.let { "%.0f °C %s".format(it, source) } ?: ""}\n" +
+                "Keep driving if you can – don't switch the engine off until it finishes.",
+            AppColors.Warn,
+        )
+        lastEnd != null && now - lastEnd < 120_000 -> Triple(
+            "✓ DPF REGENERATION FINISHED",
+            "Took ${formatDuration(lastEnd - (dpf.lastStartMs ?: lastEnd))}. You can switch the engine off normally.",
+            AppColors.Good,
+        )
+        else -> return
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 4.dp)
+            .background(color.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(title, color = color, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text(detail, fontSize = 12.sp, lineHeight = 15.sp)
+    }
 }

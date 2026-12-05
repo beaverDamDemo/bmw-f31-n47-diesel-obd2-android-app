@@ -49,6 +49,8 @@ import io.github.beaverdamdemo.dieselobd.ui.DiagnosticsScreen
 import io.github.beaverdamdemo.dieselobd.ui.DieselScopeTheme
 import io.github.beaverdamdemo.dieselobd.ui.LiveScreen
 import io.github.beaverdamdemo.dieselobd.ui.RideDetailScreen
+import io.github.beaverdamdemo.dieselobd.ui.RideSavedDialog
+import io.github.beaverdamdemo.dieselobd.service.RideNotifier
 import io.github.beaverdamdemo.dieselobd.ui.RidesScreen
 import io.github.beaverdamdemo.dieselobd.ui.UpdateDialogs
 import io.github.beaverdamdemo.dieselobd.update.Updater
@@ -58,6 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleRideIntent(intent)
         setContent {
             DieselScopeTheme {
                 var permissionsAnswered by remember { mutableIntStateOf(0) }
@@ -67,6 +70,19 @@ class MainActivity : ComponentActivity() {
                 AppRoot()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleRideIntent(intent)
+    }
+
+    /** Opened from the "Ride saved" notification: offer saving that ride. */
+    private fun handleRideIntent(intent: Intent?) {
+        val id = intent?.getLongExtra(RideNotifier.EXTRA_RIDE_ID, -1L) ?: -1L
+        if (id < 0) return
+        intent?.removeExtra(RideNotifier.EXTRA_RIDE_ID) // Not again after rotation.
+        if (ObdManager.finishedRide.value?.rideId != id) ObdManager.offerSavingRide(id)
     }
 
     override fun onStart() {
@@ -150,6 +166,7 @@ private fun AppRoot() {
     LaunchedEffect(Unit) { Updater.check() }
     UpdateDialogs(snackbar)
     CrashNoticeDialog()
+    RideSavedDialog(onOpenRide = { id -> tab = Tab.RIDES.ordinal; openRide = id })
 
     Scaffold(
         snackbarHost = {

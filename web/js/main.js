@@ -91,6 +91,7 @@
     const { title, sub } = rideTitle();
     el.title.textContent = title;
     el.sub.textContent = `${sub} · ${ride.fileName}`;
+    showReview();
     document.title = `${title} – DieselScope`;
 
     if (!mapView) {
@@ -222,6 +223,22 @@
       d.append(lab, val);
       el.stats.appendChild(d);
     }
+  }
+
+  // ---------- drive review (from the CSV's "# Review – …" lines) ----------
+
+  function showReview() {
+    const card = $("review-card");
+    const list = $("review");
+    card.hidden = !ride.review || ride.review.length === 0;
+    const frag = document.createDocumentFragment();
+    for (const r of ride.review || []) {
+      frag.append(
+        Object.assign(document.createElement("dt"), { textContent: r.title }),
+        Object.assign(document.createElement("dd"), { textContent: r.text }),
+      );
+    }
+    list.replaceChildren(frag);
   }
 
   // ---------- readout ----------

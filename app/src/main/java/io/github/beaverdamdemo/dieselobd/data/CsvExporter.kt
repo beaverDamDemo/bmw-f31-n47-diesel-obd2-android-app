@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.SAMPLE_VALUE_KEYS
 import io.github.beaverdamdemo.dieselobd.obd.ValueDoc
 import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
@@ -35,6 +36,12 @@ object CsvExporter {
         line("DieselScope ride export" + (ride?.let { " – ride ${it.id} started $started" } ?: ""))
         line("The data table starts below these '#' lines: one row per sample (2 per second). Empty cell = no value at that moment.")
         line("Python: pandas.read_csv(path; comment='#')")
+        line("Gear changes: rows where gear_shift is 1 (up) or -1 (down). pandas: df[df.gear_shift != 0]")
+        RideReview.from(samples)?.let { review ->
+            line("")
+            line("DRIVE REVIEW (pedal in % of travel: 0 = released / 100 = floored; hard driving = pedal over 60 % or over 3500 rpm; hard acceleration over 2.5 m/s²; hard braking over 3 m/s²; cold engine = coolant under 70 °C)")
+            for ((title, text) in review.lines()) line("Review – $title: $text")
+        }
         line("")
         line("COLUMN = Name [unit] – meaning (source)")
         for (d in ValueDocs.CSV_BASE_COLUMNS) line(describe(d))
@@ -62,7 +69,10 @@ object CsvExporter {
                 s.gpsSpeedKmh?.let { "%.1f".format(Locale.US, it) }.orEmpty(),
                 s.gpsAccuracy?.let { "%.0f".format(Locale.US, it) }.orEmpty(),
             )
-            for (k in SAMPLE_VALUE_KEYS) cells += s.values[k]?.let { "%.2f".format(Locale.US, it) }.orEmpty()
+            for (k in SAMPLE_VALUE_KEYS) {
+                val fmt = if (k in DerivedKeys.INTEGER_KEYS) "%.0f" else "%.2f"
+                cells += s.values[k]?.let { fmt.format(Locale.US, it) }.orEmpty()
+            }
             sb.append(cells.joinToString(",")).append('\n')
         }
         return sb.toString()

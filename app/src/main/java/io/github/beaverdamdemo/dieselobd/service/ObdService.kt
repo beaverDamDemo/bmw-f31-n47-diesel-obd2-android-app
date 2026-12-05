@@ -49,7 +49,7 @@ class ObdService : LifecycleService() {
         if (!observing) {
             observing = true
             lifecycleScope.launch {
-                combine(ObdManager.connection, ObdManager.recording) { c, r -> c to r }.collect { (c, r) ->
+                combine(ObdManager.connection, ObdManager.recording, ObdManager.dpfRegen) { c, r, d -> Triple(c, r, d.active) }.collect { (c, r, regen) ->
                     if (c.state == ConnState.DISCONNECTED || c.state == ConnState.ERROR) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
@@ -61,6 +61,7 @@ class ObdService : LifecycleService() {
                             val s = (System.currentTimeMillis() - r.startMs) / 1000
                             append(" • REC %d:%02d • %.1f km".format(s / 60, s % 60, r.distanceKm))
                         }
+                        if (regen) append(" • ⚠ DPF regenerating – don't switch off")
                     }
                     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
                 }

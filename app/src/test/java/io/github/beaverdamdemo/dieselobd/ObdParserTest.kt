@@ -42,6 +42,10 @@ class ObdParserTest {
     @Test fun coolantAndPedal() {
         assertEquals(90.0, ObdParser.decodePid(lines("410582"), Pids.COOLANT)!!, 0.01)
         assertEquals(100.0, ObdParser.decodePid(lines("4149FF"), Pids.PEDAL)!!, 0.01)
+        // The F31's pedal sensor: raw 0x25 (14.51 %) released, 0xCC (80 %) floored -> 0..100 % travel.
+        assertEquals(0.0, ObdParser.decodePid(lines("414925"), Pids.PEDAL)!!, 0.1)
+        assertEquals(100.0, ObdParser.decodePid(lines("4149CC"), Pids.PEDAL)!!, 0.01)
+        assertEquals(50.0, ObdParser.decodePid(lines("414A79"), Pids.PEDAL_E)!!, 1.0)
     }
 
     @Test fun railPressureInBar() {

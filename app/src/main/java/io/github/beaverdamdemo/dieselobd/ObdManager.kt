@@ -18,18 +18,24 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.beaverdamdemo.dieselobd.data.RideDatabase
+import io.github.beaverdamdemo.dieselobd.data.RideReview
 import io.github.beaverdamdemo.dieselobd.obd.BluetoothClassicTransport
 import io.github.beaverdamdemo.dieselobd.data.Sample
 import io.github.beaverdamdemo.dieselobd.debug.DebugLog
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Diagnostics
+import io.github.beaverdamdemo.dieselobd.obd.DpfRegenDetector
+import io.github.beaverdamdemo.dieselobd.obd.DpfRegenStatus
 import io.github.beaverdamdemo.dieselobd.obd.Elm327
+import io.github.beaverdamdemo.dieselobd.obd.GearShift
+import io.github.beaverdamdemo.dieselobd.obd.GearShiftDetector
 import io.github.beaverdamdemo.dieselobd.obd.ObdDisconnectedException
 import io.github.beaverdamdemo.dieselobd.obd.ObdException
 import io.github.beaverdamdemo.dieselobd.obd.ObdParser
 import io.github.beaverdamdemo.dieselobd.obd.ObdTransport
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.service.ObdService
+import io.github.beaverdamdemo.dieselobd.service.RideNotifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +54,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
@@ -96,6 +103,19 @@ data class RecordingStatus(
     val startMs: Long,
     val samples: Int,
     val distanceKm: Double,
+    /** Started by itself because the car began to move (stops by itself too). */
+    val auto: Boolean = false,
+    val gearShifts: Int = 0,
+)
+
+/** A ride that just ended; the app offers to save a copy of it. */
+data class FinishedRide(
+    val rideId: Long,
+    val durationMs: Long,
+    val distanceKm: Double,
+    val samples: Int,
+    val gearShifts: Int,
+    val review: RideReview? = null,
 )
 
 data class GpsStatus(
@@ -115,11 +135,22 @@ data class GpsStatus(
 object ObdManager {
     private const val TAG = "ObdManager"
     const val RECORD_INTERVAL_MS = 500L // 2 samples per second
-    const val WARM_COOLANT_C = 88.0
+    const val WARM_COOLANT_C = 87.0
     private const val PREFS = "f31obd"
     private const val PREF_LAST_DEVICE = "last_device"
     private const val PREF_LAST_DEVICE_NAME = "last_device_name"
     private const val PREF_AUTO_CONNECT = "auto_connect"
+    private const val PREF_AUTO_RECORD = "auto_record"
+    private const val PREF_AUTO_STOP_MIN = "auto_stop_min"
+
+    /** Auto-recording starts after this speed is held for [AUTO_START_HOLD_MS]. */
+    private const val AUTO_START_KMH = 5.0
+    private const val AUTO_START_HOLD_MS = 2_000L
+    /** Below this the car counts as standing (GPS speed jitters a little when parked). */
+    private const val STANDING_KMH = 3.0
+    /** Standing time kept at the end of an automatically stopped ride. */
+    private const val KEEP_AFTER_STOP_MS = 10_000L
+    val AUTO_STOP_CHOICES_MIN = listOf(1, 3, 5, 10)
 
     /** In-session reconnect attempts after the link drops, before the session (and ride) ends. */
     private const val RECONNECT_TRIES = 5
@@ -170,6 +201,27 @@ object ObdManager {
     /** Connect to the last used adapter automatically while the app is open. */
     val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
 
+    private val _autoRecord = MutableStateFlow(true)
+    /** Start recording when the car starts moving, stop after it has stood still a while. */
+    val autoRecord: StateFlow<Boolean> = _autoRecord.asStateFlow()
+
+    private val _autoStopMinutes = MutableStateFlow(3)
+    /** Minutes of standing still before an automatic stop (long enough for red lights). */
+    val autoStopMinutes: StateFlow<Int> = _autoStopMinutes.asStateFlow()
+
+    private val _lastShift = MutableStateFlow<GearShift?>(null)
+    /** Most recent gear change detected (live, for the Live screen). */
+    val lastShift: StateFlow<GearShift?> = _lastShift.asStateFlow()
+
+    private val _dpfRegen = MutableStateFlow(DpfRegenStatus())
+    /** DPF regeneration detected from exhaust temperatures (Live warning + notification). */
+    val dpfRegen: StateFlow<DpfRegenStatus> = _dpfRegen.asStateFlow()
+    private val dpfDetector = DpfRegenDetector()
+
+    private val _finishedRide = MutableStateFlow<FinishedRide?>(null)
+    /** Set when a ride ends; the UI offers "Save to…" and clears it. */
+    val finishedRide: StateFlow<FinishedRide?> = _finishedRide.asStateFlow()
+
     private val _bluetoothOn = MutableStateFlow(false)
     val bluetoothOn: StateFlow<Boolean> = _bluetoothOn.asStateFlow()
 
@@ -196,6 +248,20 @@ object ObdManager {
     private var recordJob: Job? = null
     private val pausePolling = AtomicInteger(0)
 
+    private val shiftDetector = GearShiftDetector()
+    /** Shifts detected while recording, waiting to be written to the ride. */
+    private val pendingShifts = ConcurrentLinkedQueue<GearShift>()
+
+    // Auto-record state; only touched on the main thread.
+    @Volatile private var appVisible = false
+    /** False after the user stopped a ride by hand; re-armed once the car stands still. */
+    private var autoStartArmed = true
+    private var movingSinceMs: Long? = null
+    private var lastMovingMs = 0L
+    private var rideHasMoved = false
+    /** When set, samples after this time are dropped as the ride ends (standing-still tail). */
+    @Volatile private var trimRideAfterMs: Long? = null
+
     @Volatile private var lastLocation: Location? = null
     private var locationListener: LocationListener? = null
 
@@ -204,6 +270,14 @@ object ObdManager {
         db = RideDatabase(app)
         scope.launch(Dispatchers.IO) { runCatching { db.repairUnfinishedRides() } }
         _autoConnect.value = prefs().getBoolean(PREF_AUTO_CONNECT, true)
+        _autoRecord.value = prefs().getBoolean(PREF_AUTO_RECORD, true)
+        _autoStopMinutes.value = prefs().getInt(PREF_AUTO_STOP_MIN, 3)
+        scope.launch(Dispatchers.Main) {
+            while (true) {
+                delay(1000)
+                runCatching { autoRecordTick() }.onFailure { Log.w(TAG, "Auto-record check failed", it) }
+            }
+        }
         refreshBluetoothState()
         ContextCompat.registerReceiver(
             app,
@@ -222,6 +296,16 @@ object ObdManager {
 
     fun rememberDevice(address: String, name: String) {
         prefs().edit().putString(PREF_LAST_DEVICE, address).putString(PREF_LAST_DEVICE_NAME, name).apply()
+    }
+
+    fun setAutoRecord(on: Boolean) {
+        prefs().edit().putBoolean(PREF_AUTO_RECORD, on).apply()
+        _autoRecord.value = on
+    }
+
+    fun setAutoStopMinutes(min: Int) {
+        prefs().edit().putInt(PREF_AUTO_STOP_MIN, min).apply()
+        _autoStopMinutes.value = min
     }
 
     fun setAutoConnect(on: Boolean) {
@@ -259,10 +343,12 @@ object ObdManager {
 
     /** Called from the activity's onStart/onStop: auto-connect only runs while the app is on screen. */
     fun setAppVisible(visible: Boolean) {
+        appVisible = visible
         autoJob?.cancel()
         autoJob = null
         _autoRetryAt.value = null
         if (!visible) return
+        RideNotifier.cancel(app)
         askedToEnableBluetooth = false
         autoFailures = 0
         refreshBluetoothState()
@@ -325,6 +411,8 @@ object ObdManager {
         sessionJob?.cancel()
         currentTransport = transport
         _warmup.value = WarmupStatus()
+        dpfDetector.reset()
+        _dpfRegen.value = DpfRegenStatus()
         _connection.value = ConnectionStatus(ConnState.CONNECTING, transport.name, "Opening connection…")
         DebugLog.event("Connect to ${transport.name} (${if (userInitiated) "user" else "auto"})")
         DebugLog.startSetup()
@@ -420,7 +508,7 @@ object ObdManager {
     private fun endSession(state: ConnState, message: String) {
         DebugLog.setupDone()
         DebugLog.event("Session ended: $state – $message")
-        if (_recording.value != null) stopRecording()
+        if (_recording.value != null) stopRecording(byUser = false)
         elm?.close()
         elm = null
         currentTransport = null
@@ -558,6 +646,7 @@ object ObdManager {
         var reprobe = 0
         val failures = HashMap<String, Int>()
         var emptyCycles = 0
+        shiftDetector.reset()
         var hzWindowStart = SystemClock.elapsedRealtime()
         var hzCycles = 0
 
@@ -626,6 +715,8 @@ object ObdManager {
                     }
                     merged + derived
                 }
+                trackGear(updates)
+                if (Pids.CAT_TEMP.key in updates || Pids.DPF_TEMP.key in updates) trackDpfRegen()
             }
 
             cycle++
@@ -681,14 +772,102 @@ object ObdManager {
 
     // ------------------------------------------------------------------ recording
 
-    fun startRecording() {
-        if (_recording.value != null) return
+    /** RPM per km/h for the Live screen and recording, and gear-change detection. */
+    private fun trackGear(updates: Map<String, LiveValue>) {
+        val rpm = updates[Pids.RPM.key] ?: return
+        val speed = updates[Pids.SPEED.key] ?: return // Both from this cycle, or they don't belong together.
+        if (speed.value >= GearShiftDetector.MIN_SPEED_KMH) {
+            _live.update { it + (DerivedKeys.RPM_PER_KMH to LiveValue(rpm.value / speed.value, speed.timeMs)) }
+        }
+        val shift = shiftDetector.onReading(speed.timeMs, rpm.value, speed.value) ?: return
+        _lastShift.value = shift
+        if (_recording.value != null) pendingShifts += shift
+        if (logPollingTraffic) {
+            appendNote("# Gear shift %s: %.0f → %.0f rpm per km/h".format(if (shift.direction > 0) "up" else "down", shift.fromRatio, shift.toRatio))
+        }
+    }
+
+    private fun trackDpfRegen() {
+        val live = _live.value
+        val now = System.currentTimeMillis()
+        fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= Pids.maxAgeMs(key) }?.value
+        val before = _dpfRegen.value.active
+        val status = dpfDetector.onReading(now, fresh(Pids.CAT_TEMP.key), fresh(Pids.DPF_TEMP.key))
+        _dpfRegen.value = status
+        if (status.active != before) {
+            DebugLog.event(
+                if (status.active) "DPF regeneration detected (%.0f °C)".format(status.tempC ?: 0.0)
+                else "DPF regeneration finished after ${((status.lastEndMs ?: now) - (status.lastStartMs ?: now)) / 1000} s"
+            )
+        }
+    }
+
+    /** Current speed: from the car if fresh, otherwise from GPS. Null when unknown. */
+    private fun currentSpeedKmh(): Double? {
+        val now = System.currentTimeMillis()
+        _live.value[Pids.SPEED.key]?.takeIf { now - it.timeMs <= 3_000 }?.let { return it.value }
+        val loc = lastLocation?.takeIf {
+            it.hasSpeed() && SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 5_000_000_000L
+        } ?: return null
+        return loc.speed * 3.6
+    }
+
+    /** Runs once a second on the main thread: starts and stops rides by themselves. */
+    private fun autoRecordTick() {
+        val c = _connection.value
+        if (c.state != ConnState.CONNECTED) {
+            movingSinceMs = null
+            return // While reconnecting a running ride just continues.
+        }
+        val speed = currentSpeedKmh() ?: run { movingSinceMs = null; return }
+        val now = System.currentTimeMillis()
+        val rec = _recording.value
+
+        if (speed >= STANDING_KMH) {
+            lastMovingMs = now
+            rideHasMoved = true
+        }
+        if (rec == null) {
+            if (speed < STANDING_KMH) {
+                autoStartArmed = true
+                movingSinceMs = null
+                return
+            }
+            if (!_autoRecord.value || !autoStartArmed || recordJob != null) return
+            if (speed < AUTO_START_KMH) {
+                movingSinceMs = null
+                return
+            }
+            val since = movingSinceMs ?: now.also { movingSinceMs = it }
+            if (now - since >= AUTO_START_HOLD_MS) {
+                DebugLog.event("Auto-record: car is moving (%.0f km/h)".format(speed))
+                startRecording(auto = true)
+            }
+            return
+        }
+        // Recording: stop once the car has stood still long enough. A ride started by hand
+        // where the car never moved (e.g. logging idle) is left alone.
+        if (!_autoRecord.value || !rideHasMoved || speed >= STANDING_KMH) return
+        val standingMs = now - lastMovingMs
+        if (standingMs >= _autoStopMinutes.value * 60_000L) {
+            DebugLog.event("Auto-record: standing for ${standingMs / 1000} s, stopping")
+            stopRecording(trimAfterMs = lastMovingMs + KEEP_AFTER_STOP_MS, byUser = false)
+        }
+    }
+
+    fun startRecording(auto: Boolean = false) {
+        if (_recording.value != null || recordJob != null) return
         val start = System.currentTimeMillis()
+        rideHasMoved = auto
+        lastMovingMs = start
+        trimRideAfterMs = null
+        pendingShifts.clear()
+        _finishedRide.value = null
         recordJob = scope.launch(Dispatchers.IO) {
             val rideId = db.startRide(start, _connection.value.device)
-            _recording.value = RecordingStatus(rideId, start, 0, 0.0)
+            _recording.value = RecordingStatus(rideId, start, 0, 0.0, auto = auto)
             _ridesVersion.update { it + 1 }
-            DebugLog.event("Recording started: ride $rideId")
+            DebugLog.event("Recording started: ride $rideId${if (auto) " (automatic)" else ""}")
 
             val buffer = ArrayList<Sample>()
             var count = 0
@@ -697,6 +876,18 @@ object ObdManager {
             var maxRpm: Double? = null
             var lastT = start
             var tick = 0L
+            var shifts = 0
+            fun writeShifts() {
+                if (pendingShifts.isEmpty()) return
+                // Samples of the shift may still be in the buffer: write them first.
+                db.insertSamples(rideId, buffer)
+                buffer.clear()
+                while (true) {
+                    val sh = pendingShifts.poll() ?: break
+                    db.markGearShift(rideId, sh.startMs, sh.endMs, sh.direction, RECORD_INTERVAL_MS / 2)
+                    shifts++
+                }
+            }
             try {
                 while (isActive) {
                     tick++
@@ -707,6 +898,9 @@ object ObdManager {
                     val values = _live.value
                         .filter { (key, v) -> now - v.timeMs <= Pids.maxAgeMs(key) }
                         .mapValues { it.value.value }
+                        .toMutableMap()
+                    // 0 = no gear change; real shifts are written over it once confirmed.
+                    if (Pids.SPEED.key in values) values[DerivedKeys.GEAR_SHIFT] = 0.0
                     val loc = lastLocation?.takeIf {
                         SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 5_000_000_000L
                     }
@@ -728,27 +922,65 @@ object ObdManager {
 
                     buffer += sample
                     count++
+                    writeShifts()
                     if (buffer.size >= 20) {
                         db.insertSamples(rideId, buffer)
                         buffer.clear()
                     }
-                    _recording.value = RecordingStatus(rideId, start, count, distanceKm)
+                    _recording.value = RecordingStatus(rideId, start, count, distanceKm, auto, shifts)
                 }
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable) {
                     db.insertSamples(rideId, buffer)
-                    db.finishRide(rideId, System.currentTimeMillis(), count, distanceKm, maxSpeed, maxRpm)
+                    buffer.clear()
+                    writeShifts()
+                    var endMs = System.currentTimeMillis()
+                    trimRideAfterMs?.let { cut ->
+                        db.trimRide(rideId, cut)
+                        count = db.sampleCount(rideId)
+                        endMs = minOf(endMs, cut)
+                    }
+                    db.finishRide(rideId, endMs, count, distanceKm, maxSpeed, maxRpm)
                     _recording.value = null
+                    recordJob = null
                     _ridesVersion.update { it + 1 }
+                    if (count > 0) {
+                        val review = runCatching { RideReview.from(db.samples(rideId)) }.getOrNull()
+                        val done = FinishedRide(rideId, endMs - start, distanceKm, count, shifts, review)
+                        _finishedRide.value = done
+                        if (!appVisible) RideNotifier.rideSaved(app, done)
+                    }
                 }
             }
         }
     }
 
-    fun stopRecording() {
+    /**
+     * Ends the ride. [trimAfterMs] drops samples after that time (automatic stop: the minutes of
+     * standing still that triggered it). [byUser] = pressed STOP: no automatic restart until the
+     * car has stood still.
+     */
+    fun stopRecording(trimAfterMs: Long? = null, byUser: Boolean = true) {
         _recording.value?.let { DebugLog.event("Recording stopped: ride ${it.rideId}, ${it.samples} samples, %.1f km".format(it.distanceKm)) }
+        if (byUser) autoStartArmed = false
+        movingSinceMs = null
+        trimRideAfterMs = trimAfterMs
         recordJob?.cancel()
-        recordJob = null
+    }
+
+    /** The "ride saved" prompt was answered. */
+    fun clearFinishedRide() {
+        _finishedRide.value = null
+    }
+
+    /** Opened from the "ride saved" notification: offer saving that ride again. */
+    fun offerSavingRide(rideId: Long) {
+        scope.launch(Dispatchers.IO) {
+            val r = db.ride(rideId) ?: return@launch
+            val samples = db.samples(rideId)
+            val review = RideReview.from(samples)
+            _finishedRide.value = FinishedRide(r.id, r.durationMs, r.distanceKm, r.sampleCount, review?.gearShifts ?: 0, review)
+        }
     }
 
     fun notifyRidesChanged() {

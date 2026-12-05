@@ -160,3 +160,11 @@ select {
 .leaflet-control-attribution { background: #0b0e12cc !important; color: var(--dim); }
 .leaflet-control-attribution a { color: #9dc8f7; }
 .leaflet-control-scale-line { background: #0b0e12aa; color: var(--text); border-color: var(--dim); }
+
+/* Drive review card (end-of-ride summary from the app) */
+.review-card { padding: 12px 14px; }
+.review-card h2 { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.review { margin: 0; }
+.review dt { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); margin-top: 8px; }
+.review dt:first-child { margin-top: 0; }
+.review dd { margin: 2px 0 0; font-size: 14px; line-height: 1.4; }

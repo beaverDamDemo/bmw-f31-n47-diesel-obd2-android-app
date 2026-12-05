@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -152,6 +153,31 @@ fun AppScreen() {
                 )
             }
             Switch(checked = auto, onCheckedChange = { ObdManager.setAutoConnect(it) })
+        }
+        HorizontalDivider()
+
+        val autoRec by ObdManager.autoRecord.collectAsStateWithLifecycle()
+        val stopMin by ObdManager.autoStopMinutes.collectAsStateWithLifecycle()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Record rides automatically", fontWeight = FontWeight.Bold)
+                Text(
+                    "Start recording when the car starts moving; stop when it has stood still for " +
+                        "$stopMin min (red lights don't end the ride) or the engine is switched off. " +
+                        "Standing time at the end is cut off. START/STOP still work by hand.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = autoRec, onCheckedChange = { ObdManager.setAutoRecord(it) })
+        }
+        if (autoRec) {
+            Text("Stop after standing still for", fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ObdManager.AUTO_STOP_CHOICES_MIN.forEach { m ->
+                    FilterChip(selected = stopMin == m, onClick = { ObdManager.setAutoStopMinutes(m) }, label = { Text("$m min") })
+                }
+            }
         }
         HorizontalDivider()
 
