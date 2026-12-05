@@ -19,6 +19,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.beaverdamdemo.dieselobd.data.RideDatabase
 import io.github.beaverdamdemo.dieselobd.data.RideReview
+import io.github.beaverdamdemo.dieselobd.data.RpmLoadGrid
 import io.github.beaverdamdemo.dieselobd.obd.BluetoothClassicTransport
 import io.github.beaverdamdemo.dieselobd.data.Sample
 import io.github.beaverdamdemo.dieselobd.debug.DebugLog
@@ -218,6 +219,11 @@ object ObdManager {
     val dpfRegen: StateFlow<DpfRegenStatus> = _dpfRegen.asStateFlow()
     private val dpfDetector = DpfRegenDetector()
 
+    private val _rpmLoad = MutableStateFlow(RpmLoadGrid())
+    /** Time spent per RPM × load cell since connecting (Live tab map). */
+    val rpmLoad: StateFlow<RpmLoadGrid> = _rpmLoad.asStateFlow()
+    @Volatile private var lastRpmLoadMs = 0L
+
     private val _finishedRide = MutableStateFlow<FinishedRide?>(null)
     /** Set when a ride ends; the UI offers "Save to…" and clears it. */
     val finishedRide: StateFlow<FinishedRide?> = _finishedRide.asStateFlow()
@@ -413,6 +419,8 @@ object ObdManager {
         _warmup.value = WarmupStatus()
         dpfDetector.reset()
         _dpfRegen.value = DpfRegenStatus()
+        _rpmLoad.value = RpmLoadGrid()
+        lastRpmLoadMs = 0L
         _connection.value = ConnectionStatus(ConnState.CONNECTING, transport.name, "Opening connection…")
         DebugLog.event("Connect to ${transport.name} (${if (userInitiated) "user" else "auto"})")
         DebugLog.startSetup()
@@ -716,6 +724,7 @@ object ObdManager {
                     merged + derived
                 }
                 trackGear(updates)
+                trackRpmLoad(updates)
                 if (Pids.CAT_TEMP.key in updates || Pids.DPF_TEMP.key in updates) trackDpfRegen()
             }
 
@@ -785,6 +794,17 @@ object ObdManager {
         if (logPollingTraffic) {
             appendNote("# Gear shift %s: %.0f → %.0f rpm per km/h".format(if (shift.direction > 0) "up" else "down", shift.fromRatio, shift.toRatio))
         }
+    }
+
+    /** Adds the time since the last reading to the current RPM × load cell. */
+    private fun trackRpmLoad(updates: Map<String, LiveValue>) {
+        val rpm = updates[Pids.RPM.key] ?: return
+        val load = updates[Pids.LOAD.key] ?: return
+        val prev = lastRpmLoadMs
+        lastRpmLoadMs = rpm.timeMs
+        if (prev == 0L) return
+        val dt = ((rpm.timeMs - prev) / 1000.0).coerceIn(0.0, 2.0) // A pause in polling doesn't count.
+        _rpmLoad.update { it.plus(rpm.value, load.value, dt) }
     }
 
     private fun trackDpfRegen() {

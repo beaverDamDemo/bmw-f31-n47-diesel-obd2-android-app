@@ -23,3 +23,6 @@ keystore.properties
 # Ride exports and Windows folder settings (personal data / not source)
 ride_*.csv
 desktop.ini
+
+# Local editor settings
+.vscode/

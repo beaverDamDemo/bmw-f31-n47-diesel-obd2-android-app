@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -163,6 +164,8 @@ fun LiveScreen() {
     val stopMin by ObdManager.autoStopMinutes.collectAsStateWithLifecycle()
     val lastShift by ObdManager.lastShift.collectAsStateWithLifecycle()
     val dpf by ObdManager.dpfRegen.collectAsStateWithLifecycle()
+    val rpmLoad by ObdManager.rpmLoad.collectAsStateWithLifecycle()
+    var showMap by rememberSaveable { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var infoKey by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -203,7 +206,14 @@ fun LiveScreen() {
         Spacer(Modifier.height(4.dp))
         if (conn.state == ConnState.CONNECTED || conn.reconnecting) DpfBanner(dpf, now)
 
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        if (showMap) {
+            fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= 3_000 }?.value
+            RpmLoadMap(
+                rpmLoad, "RPM × load since connecting – dot = now",
+                Modifier.weight(1f).fillMaxWidth(),
+                currentRpm = fresh(Pids.RPM.key), currentLoad = fresh(Pids.LOAD.key),
+            )
+        } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // 12 tiles: 2 x 6 in portrait, 4 x 3 in landscape.
             val cols = if (maxWidth > maxHeight) 4 else 2
             val rows = (tiles.size.coerceAtLeast(1) + cols - 1) / cols
@@ -244,6 +254,11 @@ fun LiveScreen() {
                     ) { Text("⋯") }
                 }
             }
+            // Tiles <-> RPM × load map.
+            OutlinedButton(
+                onClick = { showMap = !showMap },
+                contentPadding = ButtonDefaults.TextButtonContentPadding,
+            ) { Text(if (showMap) "Tiles" else "Map") }
             val recording = rec
             if (recording == null) {
                 Button(

@@ -36,6 +36,7 @@ import io.github.beaverdamdemo.dieselobd.ObdManager
 import io.github.beaverdamdemo.dieselobd.data.CsvExporter
 import io.github.beaverdamdemo.dieselobd.data.Ride
 import io.github.beaverdamdemo.dieselobd.data.RideReview
+import io.github.beaverdamdemo.dieselobd.data.RpmLoadGrid
 import io.github.beaverdamdemo.dieselobd.data.Sample
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Pids
@@ -72,6 +73,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
     var ride by remember { mutableStateOf<Ride?>(null) }
     var samples by remember { mutableStateOf<List<Sample>?>(null) }
     var review by remember { mutableStateOf<RideReview?>(null) }
+    var rpmLoad by remember { mutableStateOf<RpmLoadGrid?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var routeKey by remember { mutableStateOf(Pids.RPM.key) }
     var saving by remember { mutableStateOf(false) }
@@ -103,6 +105,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             ride = ObdManager.db.ride(rideId)
             samples = ObdManager.db.samples(rideId)
             review = samples?.let { RideReview.from(it) }
+            rpmLoad = samples?.let { RpmLoadGrid.fromSamples(it) }
         }
     }
 
@@ -134,6 +137,9 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             fontSize = 13.sp, color = AppColors.Dim,
         )
         review?.let { DriveReviewPanel(it, Modifier.fillMaxWidth().panel(10.dp).padding(10.dp)) }
+        rpmLoad?.takeIf { it.totalS > 0 }?.let {
+            RpmLoadMap(it, "RPM × load – where the engine spent its time", Modifier.fillMaxWidth(), mapHeight = 200.dp)
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
