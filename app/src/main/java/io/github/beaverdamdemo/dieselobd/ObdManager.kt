@@ -107,8 +107,6 @@ data class RecordingStatus(
     val startMs: Long,
     val samples: Int,
     val distanceKm: Double,
-    /** Started by itself because the car began to move (stops by itself too). */
-    val auto: Boolean = false,
     val gearShifts: Int = 0,
 )
 
@@ -144,10 +142,9 @@ object ObdManager {
     private const val PREF_LAST_DEVICE = "last_device"
     private const val PREF_LAST_DEVICE_NAME = "last_device_name"
     private const val PREF_AUTO_CONNECT = "auto_connect"
-    private const val PREF_AUTO_RECORD = "auto_record"
     private const val PREF_AUTO_STOP_MIN = "auto_stop_min"
 
-    /** Auto-recording starts after this speed is held for [AUTO_START_HOLD_MS]. */
+    /** Recording starts after this speed is held for [AUTO_START_HOLD_MS]. */
     private const val AUTO_START_KMH = 5.0
     private const val AUTO_START_HOLD_MS = 2_000L
     /** Below this the car counts as standing (GPS speed jitters a little when parked). */
@@ -204,10 +201,6 @@ object ObdManager {
     private val _autoConnect = MutableStateFlow(true)
     /** Connect to the last used adapter automatically while the app is open. */
     val autoConnect: StateFlow<Boolean> = _autoConnect.asStateFlow()
-
-    private val _autoRecord = MutableStateFlow(true)
-    /** Start recording when the car starts moving, stop after it has stood still a while. */
-    val autoRecord: StateFlow<Boolean> = _autoRecord.asStateFlow()
 
     private val _autoStopMinutes = MutableStateFlow(3)
     /** Minutes of standing still before an automatic stop (long enough for red lights). */
@@ -269,11 +262,8 @@ object ObdManager {
 
     // Auto-record state; only touched on the main thread.
     @Volatile private var appVisible = false
-    /** False after the user stopped a ride by hand; re-armed once the car stands still. */
-    private var autoStartArmed = true
     private var movingSinceMs: Long? = null
     private var lastMovingMs = 0L
-    private var rideHasMoved = false
     /** When set, samples after this time are dropped as the ride ends (standing-still tail). */
     @Volatile private var trimRideAfterMs: Long? = null
 
@@ -285,7 +275,6 @@ object ObdManager {
         db = RideDatabase(app)
         scope.launch(Dispatchers.IO) { runCatching { db.repairUnfinishedRides() } }
         _autoConnect.value = prefs().getBoolean(PREF_AUTO_CONNECT, true)
-        _autoRecord.value = prefs().getBoolean(PREF_AUTO_RECORD, true)
         _autoStopMinutes.value = prefs().getInt(PREF_AUTO_STOP_MIN, 3)
         scope.launch(Dispatchers.Main) {
             while (true) {
@@ -313,10 +302,6 @@ object ObdManager {
         prefs().edit().putString(PREF_LAST_DEVICE, address).putString(PREF_LAST_DEVICE_NAME, name).apply()
     }
 
-    fun setAutoRecord(on: Boolean) {
-        prefs().edit().putBoolean(PREF_AUTO_RECORD, on).apply()
-        _autoRecord.value = on
-    }
 
     fun setAutoStopMinutes(min: Int) {
         prefs().edit().putInt(PREF_AUTO_STOP_MIN, min).apply()
@@ -535,7 +520,7 @@ object ObdManager {
     private fun endSession(state: ConnState, message: String) {
         DebugLog.setupDone()
         DebugLog.event("Session ended: $state – $message")
-        if (_recording.value != null) stopRecording(byUser = false)
+        if (_recording.value != null) stopRecording()
         elm?.close()
         elm = null
         currentTransport = null
@@ -875,7 +860,11 @@ object ObdManager {
         return loc.speed * 3.6
     }
 
-    /** Runs once a second on the main thread: starts and stops rides by themselves. */
+    /**
+     * Runs once a second on the main thread: rides start and stop by themselves (there is no
+     * manual START/STOP). A ride starts when the car moves and ends after it has stood still
+     * for [autoStopMinutes] or when the connection ends.
+     */
     private fun autoRecordTick() {
         val c = _connection.value
         if (c.state != ConnState.CONNECTED) {
@@ -886,17 +875,9 @@ object ObdManager {
         val now = System.currentTimeMillis()
         val rec = _recording.value
 
-        if (speed >= STANDING_KMH) {
-            lastMovingMs = now
-            rideHasMoved = true
-        }
+        if (speed >= STANDING_KMH) lastMovingMs = now
         if (rec == null) {
-            if (speed < STANDING_KMH) {
-                autoStartArmed = true
-                movingSinceMs = null
-                return
-            }
-            if (!_autoRecord.value || !autoStartArmed || recordJob != null) return
+            if (recordJob != null) return
             if (speed < AUTO_START_KMH) {
                 movingSinceMs = null
                 return
@@ -904,33 +885,31 @@ object ObdManager {
             val since = movingSinceMs ?: now.also { movingSinceMs = it }
             if (now - since >= AUTO_START_HOLD_MS) {
                 DebugLog.event("Auto-record: car is moving (%.0f km/h)".format(speed))
-                startRecording(auto = true)
+                startRecording()
             }
             return
         }
-        // Recording: stop once the car has stood still long enough. A ride started by hand
-        // where the car never moved (e.g. logging idle) is left alone.
-        if (!_autoRecord.value || !rideHasMoved || speed >= STANDING_KMH) return
+        // Recording: stop once the car has stood still long enough.
+        if (speed >= STANDING_KMH) return
         val standingMs = now - lastMovingMs
         if (standingMs >= _autoStopMinutes.value * 60_000L) {
             DebugLog.event("Auto-record: standing for ${standingMs / 1000} s, stopping")
-            stopRecording(trimAfterMs = lastMovingMs + KEEP_AFTER_STOP_MS, byUser = false)
+            stopRecording(trimAfterMs = lastMovingMs + KEEP_AFTER_STOP_MS)
         }
     }
 
-    fun startRecording(auto: Boolean = false) {
+    private fun startRecording() {
         if (_recording.value != null || recordJob != null) return
         val start = System.currentTimeMillis()
-        rideHasMoved = auto
         lastMovingMs = start
         trimRideAfterMs = null
         pendingShifts.clear()
         _finishedRide.value = null
         recordJob = scope.launch(Dispatchers.IO) {
             val rideId = db.startRide(start, _connection.value.device)
-            _recording.value = RecordingStatus(rideId, start, 0, 0.0, auto = auto)
+            _recording.value = RecordingStatus(rideId, start, 0, 0.0)
             _ridesVersion.update { it + 1 }
-            DebugLog.event("Recording started: ride $rideId${if (auto) " (automatic)" else ""}")
+            DebugLog.event("Recording started: ride $rideId")
 
             val buffer = ArrayList<Sample>()
             var count = 0
@@ -990,7 +969,7 @@ object ObdManager {
                         db.insertSamples(rideId, buffer)
                         buffer.clear()
                     }
-                    _recording.value = RecordingStatus(rideId, start, count, distanceKm, auto, shifts)
+                    _recording.value = RecordingStatus(rideId, start, count, distanceKm, shifts)
                 }
             } finally {
                 withContext(kotlinx.coroutines.NonCancellable) {
@@ -1020,12 +999,10 @@ object ObdManager {
 
     /**
      * Ends the ride. [trimAfterMs] drops samples after that time (automatic stop: the minutes of
-     * standing still that triggered it). [byUser] = pressed STOP: no automatic restart until the
-     * car has stood still.
+     * standing still that triggered it).
      */
-    fun stopRecording(trimAfterMs: Long? = null, byUser: Boolean = true) {
+    private fun stopRecording(trimAfterMs: Long? = null) {
         _recording.value?.let { DebugLog.event("Recording stopped: ride ${it.rideId}, ${it.samples} samples, %.1f km".format(it.distanceKm)) }
-        if (byUser) autoStartArmed = false
         movingSinceMs = null
         trimRideAfterMs = trimAfterMs
         recordJob?.cancel()

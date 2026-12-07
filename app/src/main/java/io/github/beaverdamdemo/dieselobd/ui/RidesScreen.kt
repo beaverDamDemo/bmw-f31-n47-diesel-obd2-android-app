@@ -54,7 +54,7 @@ fun RidesScreen(onOpen: (Long) -> Unit) {
     when {
         list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Loading…") }
         list.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text("No rides yet.\nConnect on the Live tab and press START RECORDING.", color = AppColors.Dim)
+            Text("No rides yet.\nConnect on the Live tab and drive – rides are recorded automatically.", color = AppColors.Dim)
         }
         else -> LazyColumn(
             Modifier.fillMaxSize().padding(8.dp),

@@ -12,7 +12,10 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,9 +52,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -91,18 +96,60 @@ private fun tile(pid: io.github.beaverdamdemo.dieselobd.obd.Pid, color: (Double)
     TileSpec(pid.key, pid.label, pid.unit, pid.decimals, color)
 
 /**
+ * Smooth colour scale: [stops] are (value, colour) in rising value order; between two stops the
+ * colour is blended, below the first / above the last it stays at the end colour.
+ */
+private fun ramp(vararg stops: Pair<Double, Color>): (Double) -> Color = { v ->
+    val i = stops.indexOfFirst { it.first > v }
+    when (i) {
+        0 -> stops.first().second
+        -1 -> stops.last().second
+        else -> {
+            val (a, ca) = stops[i - 1]
+            val (b, cb) = stops[i]
+            lerp(ca, cb, ((v - a) / (b - a)).toFloat())
+        }
+    }
+}
+
+// Colour meanings: blue = cold, white = normal, amber = working hard, orange/red = warning.
+private val Cold = AppColors.Accent
+private val Normal = Color.White
+private val Effort = AppColors.Amber
+
+/** Coolant/oil: blue while cold, white when warm, orange then red when too hot. */
+private val COOLANT_COLOR = ramp(40.0 to Cold, 80.0 to Normal, 102.0 to Normal, 106.0 to AppColors.Warn, 110.0 to AppColors.Bad)
+private val OIL_COLOR = ramp(40.0 to Cold, 85.0 to Normal, 115.0 to Normal, 122.0 to AppColors.Warn, 130.0 to AppColors.Bad)
+/** Diesel: past ~3000 rpm it turns orange, red near the limiter. */
+private val RPM_COLOR = ramp(2800.0 to Normal, 3500.0 to AppColors.Warn, 4200.0 to AppColors.Bad)
+/** How hard the engine is asked to work: white when cruising, amber at full effort. */
+private val BOOST_COLOR = ramp(0.3 to Normal, 1.6 to Effort)
+private val LOAD_COLOR = ramp(40.0 to Normal, 100.0 to Effort)
+private val PEDAL_COLOR = ramp(30.0 to Normal, 100.0 to Effort)
+/** Intake / charge air: hot air means less power and more stress. */
+private val IAT_COLOR = ramp(35.0 to Normal, 50.0 to AppColors.Warn, 65.0 to AppColors.Bad)
+private val CAC_COLOR = ramp(45.0 to Normal, 60.0 to AppColors.Warn, 75.0 to AppColors.Bad)
+/** Exhaust: blue when cold, orange in the DPF-regeneration range, red when really hot. */
+private val EGT_COLOR = ramp(150.0 to Cold, 250.0 to Normal, 500.0 to Normal, 650.0 to AppColors.Warn, 800.0 to AppColors.Bad)
+private val DPF_TEMP_COLOR = ramp(150.0 to Cold, 250.0 to Normal, 450.0 to Normal, 600.0 to AppColors.Warn, 800.0 to AppColors.Bad)
+/** Battery: red when flat or overcharging, orange when low, white in the normal range. */
+private val VOLTAGE_COLOR = ramp(11.8 to AppColors.Bad, 12.2 to AppColors.Warn, 12.5 to Normal, 14.8 to Normal, 15.3 to AppColors.Bad)
+/** Ambient: blue near freezing (ice on the road). */
+private val AMBIENT_COLOR = ramp(1.0 to Cold, 5.0 to Normal)
+
+/**
  * Everything the live screen may show, most important first. The first [TILE_COUNT] that the car
  * actually answers become the big tiles, the next few go into the small line underneath.
  * This order only decides WHICH values are shown; on screen they are arranged in the logical
  * [ValueOrder] (RPM first, then the rest of engine, air & turbo, fuel, temperatures…).
  */
 private val PRIORITY = listOf(
-    tile(Pids.RPM) { if (it > 4200) AppColors.Bad else if (it > 3500) AppColors.Warn else Color.White },
+    tile(Pids.RPM, RPM_COLOR),
     tile(Pids.SPEED),
-    tile(Pids.PEDAL),
-    TileSpec(DerivedKeys.BOOST, "Boost", "bar", 2),
-    tile(Pids.COOLANT) { if (it > 105) AppColors.Bad else if (it < 70) AppColors.Accent else Color.White },
-    tile(Pids.LOAD),
+    tile(Pids.PEDAL, PEDAL_COLOR),
+    TileSpec(DerivedKeys.BOOST, "Boost", "bar", 2, BOOST_COLOR),
+    tile(Pids.COOLANT, COOLANT_COLOR),
+    tile(Pids.LOAD, LOAD_COLOR),
     tile(Pids.MAF),
     tile(Pids.RAIL),
     tile(Pids.RAIL_CMD),
@@ -111,41 +158,69 @@ private val PRIORITY = listOf(
     tile(Pids.VGT_ACT),
     tile(Pids.INJ_TIMING),
     tile(Pids.TORQUE_ACT),
-    tile(Pids.IAT) { if (it > 60) AppColors.Warn else Color.White },
+    tile(Pids.IAT, IAT_COLOR),
     tile(Pids.FUEL_RATE),
-    tile(Pids.OIL) { if (it > 120) AppColors.Bad else if (it < 70) AppColors.Accent else Color.White },
+    tile(Pids.OIL, OIL_COLOR),
     tile(Pids.EGR_CMD),
     tile(Pids.THROTTLE),
-    tile(Pids.EGT),
-    tile(Pids.DPF_TEMP),
+    tile(Pids.EGT, EGT_COLOR),
+    tile(Pids.DPF_TEMP, DPF_TEMP_COLOR),
     tile(Pids.DPF_DP),
-    tile(Pids.CAC_TEMP),
+    tile(Pids.CAC_TEMP, CAC_COLOR),
     tile(Pids.BOOST_ACT),
     tile(Pids.VGT_CMD),
     tile(Pids.FUEL_TEMP),
     tile(Pids.TURBO_RPM),
-    TileSpec(DerivedKeys.VOLTAGE, "Batt", "V", 1),
-    tile(Pids.AMBIENT),
+    TileSpec(DerivedKeys.VOLTAGE, "Batt", "V", 1, VOLTAGE_COLOR),
+    tile(Pids.AMBIENT, AMBIENT_COLOR),
 )
 private const val TILE_COUNT = 12
 private const val EXTRA_COUNT = 6
+/** Live pages of [TILE_COUNT] tiles each; page 1 is the main one above, the rest hold what is left. */
+private const val MAX_PAGES = 3
+
+/**
+ * Candidates for pages 2 and 3: every PID (plus RPM per km/h) that is not already in [PRIORITY].
+ * Raw MAP and absolute boost target are left out: they are shown as Boost / Boost target.
+ */
+private val MORE: List<TileSpec> = run {
+    val inPriority = PRIORITY.map { it.key }.toSet()
+    val hidden = setOf(Pids.MAP.key, Pids.BOOST_CMD.key)
+    Pids.ALL.filter { it.key !in inPriority && it.key !in hidden }.map { tile(it) } +
+        TileSpec(DerivedKeys.RPM_PER_KMH, "RPM / km/h", "", 1)
+}
 
 private fun isAvailable(key: String, info: Map<String, PidInfo>): Boolean {
     if (info.isEmpty()) return true // Not scanned yet: show the defaults.
     if (key == DerivedKeys.VOLTAGE) return true
     if (key == DerivedKeys.BOOST) return info[Pids.MAP.key]?.state == PidState.WORKING
     if (key == DerivedKeys.BOOST_TARGET) return info[Pids.BOOST_CMD.key]?.state == PidState.WORKING
+    if (key == DerivedKeys.RPM_PER_KMH) return info[Pids.RPM.key]?.state == PidState.WORKING && info[Pids.SPEED.key]?.state == PidState.WORKING
     return info[key]?.state == PidState.WORKING
 }
 
-/** Splits the priority list into (big tiles, small extras) using what the car answers. */
-private fun chooseTiles(info: Map<String, PidInfo>): Pair<List<TileSpec>, List<TileSpec>> {
+private val logical = compareBy<TileSpec> { ValueOrder.index(it.key) }
+
+/**
+ * Live pages, each up to [TILE_COUNT] tiles in logical order. Page 1 = the most important values
+ * the car answers (as before); pages 2 and 3 = everything else it answers, only as many pages as
+ * there are values for. Before the first scan only page 1 exists (we don't know what works yet).
+ */
+private fun choosePages(info: Map<String, PidInfo>): List<List<TileSpec>> {
     val avail = if (info.isEmpty()) PRIORITY else PRIORITY.filter { isAvailable(it.key, info) }
     // Battery voltage always goes into the small line, never takes a big tile.
-    val big = avail.filter { it.key != DerivedKeys.VOLTAGE }.take(TILE_COUNT)
-    val extras = avail.filter { it !in big }.take(EXTRA_COUNT)
-    val logical = compareBy<TileSpec> { ValueOrder.index(it.key) }
-    return big.sortedWith(logical) to extras.sortedWith(logical)
+    val tiles = avail.filter { it.key != DerivedKeys.VOLTAGE }
+    val main = tiles.take(TILE_COUNT).sortedWith(logical)
+    if (info.isEmpty()) return listOf(main)
+    val rest = (tiles.drop(TILE_COUNT) + MORE.filter { isAvailable(it.key, info) }).sortedWith(logical)
+    return listOf(main) + rest.chunked(TILE_COUNT).take(MAX_PAGES - 1)
+}
+
+/** The small line under the tiles: the most important values that are NOT on the page shown. */
+private fun chooseExtras(info: Map<String, PidInfo>, page: List<TileSpec>): List<TileSpec> {
+    val onPage = page.map { it.key }.toSet()
+    val avail = if (info.isEmpty()) PRIORITY else PRIORITY.filter { isAvailable(it.key, info) }
+    return avail.filter { it.key !in onPage }.take(EXTRA_COUNT).sortedWith(logical)
 }
 
 @Composable
@@ -157,10 +232,13 @@ fun LiveScreen() {
     val gps by ObdManager.gps.collectAsStateWithLifecycle()
     val pidInfo by ObdManager.pidInfo.collectAsStateWithLifecycle()
     val warmup by ObdManager.warmup.collectAsStateWithLifecycle()
-    val (tiles, extras) = remember(pidInfo) { chooseTiles(pidInfo) }
+    val pages = remember(pidInfo) { choosePages(pidInfo) }
+    // Page 1 is the default every time the Live tab opens; swipe or tap 2/3 for the rest.
+    val pager = rememberPagerState(pageCount = { pages.size })
+    val currentPage = pages.getOrElse(pager.currentPage) { pages.first() }
+    val extras = remember(pidInfo, currentPage) { chooseExtras(pidInfo, currentPage) }
     val btOn by ObdManager.bluetoothOn.collectAsStateWithLifecycle()
     val retryAt by ObdManager.autoRetryAt.collectAsStateWithLifecycle()
-    val autoRec by ObdManager.autoRecord.collectAsStateWithLifecycle()
     val stopMin by ObdManager.autoStopMinutes.collectAsStateWithLifecycle()
     val lastShift by ObdManager.lastShift.collectAsStateWithLifecycle()
     val dpf by ObdManager.dpfRegen.collectAsStateWithLifecycle()
@@ -216,15 +294,19 @@ fun LiveScreen() {
         } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // 12 tiles: 2 x 6 in portrait, 4 x 3 in landscape.
             val cols = if (maxWidth > maxHeight) 4 else 2
-            val rows = (tiles.size.coerceAtLeast(1) + cols - 1) / cols
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (r in 0 until rows) {
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (c in 0 until cols) {
-                            val spec = tiles.getOrNull(r * cols + c)
-                            Box(Modifier.weight(1f).fillMaxSize()) {
-                                if (spec != null) {
-                                    ValueTile(spec, live[spec.key], now, isAvailable(spec.key, pidInfo)) { infoKey = spec.key }
+            // Every page uses the grid of page 1, so tiles keep their size when swiping.
+            val rows = (pages.first().size.coerceAtLeast(1) + cols - 1) / cols
+            HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 8.dp) { index ->
+                val tiles = pages.getOrElse(index) { emptyList() }
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (r in 0 until rows) {
+                        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (c in 0 until cols) {
+                                val spec = tiles.getOrNull(r * cols + c)
+                                Box(Modifier.weight(1f).fillMaxSize()) {
+                                    if (spec != null) {
+                                        ValueTile(spec, live[spec.key], now, isAvailable(spec.key, pidInfo)) { infoKey = spec.key }
+                                    }
                                 }
                             }
                         }
@@ -234,9 +316,16 @@ fun LiveScreen() {
         }
 
         Spacer(Modifier.height(4.dp))
+        PageSelector(
+            pageCount = pages.size,
+            current = pager.currentPage,
+            showMap = showMap,
+            onPage = { i -> showMap = false; scope.launch { pager.animateScrollToPage(i) } },
+            onMap = { showMap = !showMap },
+        )
+        Spacer(Modifier.height(4.dp))
         ExtrasLine(extras, live, now, warmupText(warmup, now, conn.state == ConnState.CONNECTED)) { infoKey = it }
         Spacer(Modifier.height(4.dp))
-        RecordHint(conn.state == ConnState.CONNECTED, rec, autoRec, stopMin, lastShift, now)
 
         // Controls
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -254,33 +343,7 @@ fun LiveScreen() {
                     ) { Text("⋯") }
                 }
             }
-            // Tiles <-> RPM × load map.
-            OutlinedButton(
-                onClick = { showMap = !showMap },
-                contentPadding = ButtonDefaults.TextButtonContentPadding,
-            ) { Text(if (showMap) "Tiles" else "Map") }
-            val recording = rec
-            if (recording == null) {
-                Button(
-                    onClick = { ObdManager.startRecording() },
-                    enabled = conn.state == ConnState.CONNECTED,
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Rec, contentColor = Color.White),
-                    modifier = Modifier.weight(1f),
-                ) { Text("●  START RECORDING", fontWeight = FontWeight.Bold) }
-            } else {
-                val s = ((now - recording.startMs) / 1000).coerceAtLeast(0)
-                Button(
-                    onClick = { ObdManager.stopRecording() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = AppColors.Rec),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        "■  STOP  %d:%02d  •  %.1f km  •  %d".format(s / 60, s % 60, recording.distanceKm, recording.samples),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
-                }
-            }
+            RecordingIndicator(conn.state == ConnState.CONNECTED, rec, stopMin, lastShift, now, Modifier.weight(1f))
         }
     }
 
@@ -390,21 +453,25 @@ private fun warmupText(w: WarmupStatus, now: Long, connected: Boolean): String? 
 private fun ExtrasLine(
     extras: List<TileSpec>, live: Map<String, LiveValue>, now: Long, warmup: String?, onInfo: (String) -> Unit,
 ) {
-    // key to text
-    val parts: List<Pair<String, String>> = listOfNotNull(warmup?.let { ValueDocs.WARMUP_KEY to it }) + extras.mapNotNull { spec ->
-        val v = live[spec.key] ?: return@mapNotNull null
-        if (now - v.timeMs > 10_000) return@mapNotNull null
-        // Non-breaking spaces keep each item on one line when the row wraps.
-        spec.key to ("${spec.label} " + "%.${spec.decimals}f".format(v.value) + spec.unit).replace(' ', ' ')
-    }
+    val plain = Color(0xFFCFD8DC)
+    // key, text, colour
+    val parts: List<Triple<String, String, Color>> =
+        listOfNotNull(warmup?.let { Triple(ValueDocs.WARMUP_KEY, it, plain) }) + extras.mapNotNull { spec ->
+            val v = live[spec.key] ?: return@mapNotNull null
+            if (now - v.timeMs > 10_000) return@mapNotNull null
+            // Same colour scale as the big tiles; "normal" stays the calm grey of this line.
+            val c = spec.color(v.value).let { if (it == Color.White) plain else it }
+            // Non-breaking spaces keep each item on one line when the row wraps.
+            Triple(spec.key, ("${spec.label} " + "%.${spec.decimals}f".format(v.value) + spec.unit).replace(' ', '\u00A0'), c)
+        }
     FlowRow(
         Modifier.fillMaxWidth().panel(10.dp).padding(horizontal = 4.dp, vertical = 1.dp),
         maxLines = 2,
     ) {
         if (parts.isEmpty()) Text(" ", fontSize = 13.sp, modifier = Modifier.padding(4.dp))
-        for ((key, text) in parts) {
+        for ((key, text, color) in parts) {
             Text(
-                text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFCFD8DC),
+                text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = color,
                 modifier = Modifier.clickable { onInfo(key) }.padding(horizontal = 4.dp, vertical = 4.dp),
             )
         }
@@ -488,35 +555,86 @@ private fun DevicePickerDialog(onDismiss: () -> Unit, btOn: Boolean, onEnableBlu
     )
 }
 
-/** One small line: what automatic recording will do, gear changes so far, and a flash on each shift. */
+/**
+ * Thin row to pick the Live page (1/3, 2/3, 3/3 – only as many as there are values for)
+ * or the RPM × load map. The pages can also be swiped.
+ */
 @Composable
-private fun RecordHint(
+private fun PageSelector(pageCount: Int, current: Int, showMap: Boolean, onPage: (Int) -> Unit, onMap: () -> Unit) {
+    @Composable
+    fun Pill(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        val shape = RoundedCornerShape(8.dp)
+        Box(
+            modifier.height(30.dp).clip(shape)
+                .background(if (selected) AppColors.Accent.copy(alpha = 0.22f) else AppColors.TileBg)
+                .border(1.dp, if (selected) AppColors.Accent else AppColors.Border, shape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (selected) AppColors.Accent else AppColors.Dim, maxLines = 1,
+            )
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (i in 0 until pageCount) {
+            Pill(if (pageCount == 1) "Tiles" else "${i + 1}/$pageCount", selected = !showMap && i == current, modifier = Modifier.weight(1f)) { onPage(i) }
+        }
+        Pill("Map", selected = showMap, modifier = Modifier.weight(1f), onClick = onMap)
+    }
+}
+
+/**
+ * Recording is fully automatic; this shows whether a ride is being recorded right now.
+ * Recording: blinking red dot, time, distance, gear changes. Otherwise: when it will start.
+ * A gear change flashes in the second line for a few seconds.
+ */
+@Composable
+private fun RecordingIndicator(
     connected: Boolean,
     rec: io.github.beaverdamdemo.dieselobd.RecordingStatus?,
-    autoRec: Boolean,
     stopMin: Int,
     lastShift: io.github.beaverdamdemo.dieselobd.obd.GearShift?,
     now: Long,
+    modifier: Modifier = Modifier,
 ) {
     val shiftFlash = lastShift?.takeIf { now - it.endMs < 3_500 }
-    val text = buildList {
-        when {
-            rec == null && autoRec && connected -> add("Recording starts automatically when the car moves")
-            rec != null && autoRec -> add("Stops by itself after $stopMin min standing")
-        }
-        if (rec != null) add("${rec.gearShifts} gear changes")
-    }.joinToString("  •  ")
-    if (text.isEmpty() && shiftFlash == null) {
-        Spacer(Modifier.height(4.dp))
-        return
-    }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, fontSize = 11.sp, color = AppColors.Dim, modifier = Modifier.weight(1f), maxLines = 1)
-        if (shiftFlash != null) {
-            Text(
-                if (shiftFlash.direction > 0) "▲ SHIFT UP" else "▼ SHIFT DOWN",
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppColors.Accent,
-            )
+    val blinkOn = (now / 500) % 2 == 0L
+    Row(
+        modifier.panel(10.dp)
+            .background(if (rec != null) AppColors.Rec.copy(alpha = 0.14f) else Color.Transparent)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val dot = if (rec != null) AppColors.Rec.copy(alpha = if (blinkOn) 1f else 0.25f) else AppColors.Dim.copy(alpha = 0.5f)
+        Box(Modifier.size(10.dp).background(dot, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            if (rec != null) {
+                val s = ((now - rec.startMs) / 1000).coerceAtLeast(0)
+                Text(
+                    "REC  %d:%02d  •  %.1f km".format(s / 60, s % 60, rec.distanceKm),
+                    fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80),
+                    fontFamily = FontFamily.Monospace, maxLines = 1,
+                )
+            } else {
+                Text("Not recording", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AppColors.Dim, maxLines = 1)
+            }
+            when {
+                shiftFlash != null -> Text(
+                    if (shiftFlash.direction > 0) "▲ SHIFT UP" else "▼ SHIFT DOWN",
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AppColors.Accent, maxLines = 1,
+                )
+                rec != null -> Text(
+                    "${rec.gearShifts} gear changes  •  stops after $stopMin min standing",
+                    fontSize = 11.sp, color = AppColors.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                else -> Text(
+                    if (connected) "Starts automatically when the car moves" else "Starts when connected and driving",
+                    fontSize = 11.sp, color = AppColors.Dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
