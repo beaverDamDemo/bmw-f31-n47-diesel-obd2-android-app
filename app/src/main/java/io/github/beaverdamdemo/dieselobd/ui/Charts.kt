@@ -21,14 +21,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.cos
 
+/** Background tint of the climbs marked on charts and the route. */
+val ClimbShade = Color(0xFFFFB74D)
+
 /**
  * Simple time-series line chart. [values] may contain NaN for missing samples (gaps).
  * Long series are reduced to min/max per pixel column so peaks are not lost.
+ * [highlights] are sample index ranges shaded in the background (climbs).
  */
 @Composable
 fun LineChart(
     title: String, unit: String, values: FloatArray, color: Color, decimals: Int = 0,
     onInfo: (() -> Unit)? = null,
+    highlights: List<IntRange> = emptyList(),
 ) {
     val finite = values.filter { !it.isNaN() }
     Column(
@@ -56,6 +61,11 @@ fun LineChart(
             val h = size.height
             fun y(v: Float) = h - (v - lo) / (hi - lo) * h
             val n = values.size
+            for (r in highlights) {
+                val x0 = r.first * w / (n - 1).coerceAtLeast(1)
+                val x1 = r.last * w / (n - 1).coerceAtLeast(1)
+                drawRect(ClimbShade.copy(alpha = 0.18f), Offset(x0, 0f), androidx.compose.ui.geometry.Size((x1 - x0).coerceAtLeast(1f), h))
+            }
             val path = Path()
             var penDown = false
             val columns = w.toInt().coerceAtLeast(1)
@@ -97,7 +107,11 @@ fun LineChart(
  * (green = low, red = high). The real OpenStreetMap view comes in stage 3.
  */
 @Composable
-fun RoutePreview(lats: DoubleArray, lons: DoubleArray, colorValues: FloatArray, title: String) {
+fun RoutePreview(
+    lats: DoubleArray, lons: DoubleArray, colorValues: FloatArray, title: String,
+    /** Points that belong to a climb: drawn with a wide outline underneath. */
+    highlight: BooleanArray? = null,
+) {
     Column(Modifier.fillMaxWidth().panel(10.dp).padding(8.dp)) {
         Text(title, fontSize = 13.sp, color = AppColors.Accent)
         if (lats.size < 2) {
@@ -121,6 +135,11 @@ fun RoutePreview(lats: DoubleArray, lons: DoubleArray, colorValues: FloatArray, 
                 (offX + ((lons[i] - lonMin) * kx + (spanX - (lonMax - lonMin) * kx) / 2) * scale).toFloat(),
                 (size.height - offY - ((lats[i] - latMin) + (spanY - (latMax - latMin)) / 2) * scale).toFloat(),
             )
+            if (highlight != null) for (i in 1 until lats.size) {
+                if (highlight.getOrElse(i) { false } && highlight.getOrElse(i - 1) { false }) {
+                    drawLine(ClimbShade, p(i - 1), p(i), strokeWidth = 10.dp.toPx(), cap = StrokeCap.Round)
+                }
+            }
             for (i in 1 until lats.size) {
                 val v = colorValues.getOrElse(i) { Float.NaN }
                 val f = if (v.isNaN()) 0f else ((v - cLo) / (cHi - cLo)).coerceIn(0f, 1f)

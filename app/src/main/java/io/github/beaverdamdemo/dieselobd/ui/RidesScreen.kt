@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,8 +42,21 @@ fun formatDuration(ms: Long): String {
 
 private val dateFmt = SimpleDateFormat("EEE d.M.yyyy  HH:mm", Locale.getDefault())
 
+/** Rides tab: the list of rides, or the climb log. */
 @Composable
 fun RidesScreen(onOpen: (Long) -> Unit) {
+    var showClimbs by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !showClimbs, onClick = { showClimbs = false }, label = { Text("Rides") })
+            FilterChip(selected = showClimbs, onClick = { showClimbs = true }, label = { Text("Climbs") })
+        }
+        if (showClimbs) ClimbsList(onOpenRide = onOpen) else RideList(onOpen)
+    }
+}
+
+@Composable
+private fun RideList(onOpen: (Long) -> Unit) {
     val version by ObdManager.ridesVersion.collectAsStateWithLifecycle()
     val recording by ObdManager.recording.collectAsStateWithLifecycle()
     var rides by remember { mutableStateOf<List<Ride>?>(null) }

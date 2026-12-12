@@ -7,6 +7,10 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -17,6 +21,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import io.github.beaverdamdemo.dieselobd.data.ClimbLog
 import io.github.beaverdamdemo.dieselobd.data.RideDatabase
 import io.github.beaverdamdemo.dieselobd.data.RideReview
 import io.github.beaverdamdemo.dieselobd.data.RpmLoadGrid
@@ -1044,6 +1049,8 @@ object ObdManager {
                     recordJob = null
                     _ridesVersion.update { it + 1 }
                     if (count > 0) DriveSync.requestSync()
+                    if (count > 0) runCatching { ClimbLog.detect(db, rideId) }
+                        .onFailure { DebugLog.event("Climb detection failed: ${it.message}") }
                     if (count > 0) {
                         val review = runCatching { RideReview.from(db.samples(rideId)) }.getOrNull()
                         val done = FinishedRide(rideId, endMs - start, distanceKm, count, shifts, review)
@@ -1092,6 +1099,7 @@ object ObdManager {
 
     @SuppressLint("MissingPermission")
     private fun startLocation() {
+        startBarometer()
         if (locationListener != null) return
         if (!hasLocationPermission()) {
             DebugLog.event("GPS: no location permission")
@@ -1123,7 +1131,50 @@ object ObdManager {
         }
     }
 
+    // ------------------------------------------------------------------ phone barometer
+
+    private var baroListener: SensorEventListener? = null
+
+    /**
+     * Phone barometer → altitude, while connected. Much more precise than GPS altitude for
+     * height changes, which climb detection needs. Smoothed a little (the raw sensor is noisy)
+     * and published about twice a second as [DerivedKeys.PHONE_ALT].
+     */
+    private fun startBarometer() {
+        if (baroListener != null) return
+        val sm = app.getSystemService(SensorManager::class.java) ?: return
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_PRESSURE) ?: run {
+            DebugLog.event("Barometer: this phone has none (climbs use GPS altitude)")
+            return
+        }
+        var smoothHpa = Double.NaN
+        var lastPublishMs = 0L
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val hpa = event.values.firstOrNull()?.toDouble() ?: return
+                if (hpa !in 300.0..1100.0) return
+                smoothHpa = if (smoothHpa.isNaN()) hpa else smoothHpa + 0.2 * (hpa - smoothHpa)
+                val now = System.currentTimeMillis()
+                if (now - lastPublishMs < RECORD_INTERVAL_MS) return
+                lastPublishMs = now
+                val alt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, smoothHpa.toFloat()).toDouble()
+                _live.update { it + (DerivedKeys.PHONE_ALT to LiveValue(alt, now)) }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        baroListener = listener
+        sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    private fun stopBarometer() {
+        val l = baroListener ?: return
+        baroListener = null
+        app.getSystemService(SensorManager::class.java)?.unregisterListener(l)
+    }
+
     private fun stopLocation() {
+        stopBarometer()
         val l = locationListener ?: return
         locationListener = null
         lastLocation = null

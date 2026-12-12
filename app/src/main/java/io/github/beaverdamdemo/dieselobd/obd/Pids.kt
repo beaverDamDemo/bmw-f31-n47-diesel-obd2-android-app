@@ -201,6 +201,12 @@ object DerivedKeys {
     const val FUEL_CALC = "fuel_calc"
     /** Fuel use right now in L/100 km, from the car's fuel rate (PID 0x5E) or else [FUEL_CALC]. */
     const val FUEL_L100 = "fuel_l100"
+    /**
+     * Altitude from the phone's barometer (m). The absolute value can be tens of metres off
+     * (weather), but changes are precise to well under a metre – much better than GPS altitude
+     * for finding climbs. Missing on phones without a pressure sensor.
+     */
+    const val PHONE_ALT = "phone_alt"
 
     /** Values stored as whole numbers (flags); exported without decimals. */
     val INTEGER_KEYS = setOf(GEAR_SHIFT, "fuel_sys")
@@ -215,6 +221,7 @@ enum class ValueGroup(val label: String) {
     EXHAUST("Exhaust, EGR & DPF"),
     ELECTRICAL("Electrical"),
     COUNTERS("Counters & status"),
+    PHONE("Phone sensors"),
 }
 
 /**
@@ -243,6 +250,7 @@ object ValueOrder {
         ValueGroup.COUNTERS to listOf(
             "run_time", "odometer", "dist_cleared", "time_cleared", "warmups", "dist_mil", "time_mil", "torque_ref",
         ),
+        ValueGroup.PHONE to listOf("phone_alt"),
     )
 
     /** All keys in display order. */

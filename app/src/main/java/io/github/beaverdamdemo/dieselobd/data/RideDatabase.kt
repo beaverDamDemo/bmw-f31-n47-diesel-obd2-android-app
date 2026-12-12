@@ -22,6 +22,9 @@ data class Ride(
     val durationMs: Long get() = (endMs ?: System.currentTimeMillis()) - startMs
 }
 
+/** A climb as stored: which ride, which hill (null = no GPS to match it). */
+data class StoredClimb(val id: Long, val rideId: Long, val hillId: Long?, val stats: ClimbStats)
+
 data class Sample(
     val tMs: Long,
     val lat: Double?,
@@ -62,6 +65,25 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
             )"""
         )
         db.execSQL("CREATE INDEX idx_samples_ride ON samples(ride_id, t_ms)")
+        createClimbTables(db)
+    }
+
+    /** v9: climbs found in rides, grouped by hill. rides.climbs_v = detector version that last ran. */
+    private fun createClimbTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS hills (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS climbs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ride_id INTEGER NOT NULL,
+                hill_id INTEGER,
+                ${CLIMB_COLUMNS.joinToString(",\n") { "$it ${if (it in CLIMB_INT_COLUMNS) "INTEGER" else "REAL"}" }}
+            )"""
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_climbs_ride ON climbs(ride_id)")
+        db.rawQuery("PRAGMA table_info(rides)", null).use { c ->
+            val cols = buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            if ("climbs_v" !in cols) db.execSQL("ALTER TABLE rides ADD COLUMN climbs_v INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -73,6 +95,7 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         for (key in SAMPLE_VALUE_KEYS) {
             if ("v_$key" !in existing) db.execSQL("ALTER TABLE samples ADD COLUMN v_$key REAL")
         }
+        createClimbTables(db)
         if (oldVersion < 7) {
             // v7: pedal stored as % of pedal travel (0 = released, 100 = floored) instead of the
             // raw sensor value (~14.5 released, ~80 floored). Same formula as Pids.pedalTravel.
@@ -215,7 +238,93 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
     }
 
+    // ------------------------------------------------------------------ climbs
+
+    /** Rides whose climbs were not yet found with detector [version] (finished rides only). */
+    fun ridesNeedingClimbs(version: Int): List<Long> = readableDatabase.rawQuery(
+        "SELECT id FROM rides WHERE end_ms IS NOT NULL AND climbs_v < ? ORDER BY start_ms",
+        arrayOf(version.toString()),
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+
+    /** Replaces the climbs of a ride; [hillIds] matches [climbs] one to one. */
+    fun saveClimbs(rideId: Long, climbs: List<ClimbStats>, hillIds: List<Long?>, version: Int) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("climbs", "ride_id = ?", arrayOf(rideId.toString()))
+            climbs.forEachIndexed { i, c ->
+                db.insert("climbs", null, ContentValues().apply {
+                    put("ride_id", rideId)
+                    hillIds[i]?.let { put("hill_id", it) }
+                    for ((col, v) in climbValues(c)) when (v) {
+                        null -> putNull(col)
+                        is Long -> put(col, v)
+                        is Int -> put(col, v)
+                        is Double -> put(col, v)
+                        else -> put(col, v.toString())
+                    }
+                })
+            }
+            db.execSQL("UPDATE rides SET climbs_v = ? WHERE id = ?", arrayOf<Any>(version, rideId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** All stored climbs, newest first; or only those of [rideId]. */
+    fun climbs(rideId: Long? = null): List<StoredClimb> = readableDatabase.rawQuery(
+        "SELECT id, ride_id, hill_id, ${CLIMB_COLUMNS.joinToString()} FROM climbs" +
+            (if (rideId != null) " WHERE ride_id = ?" else "") + " ORDER BY start_ms DESC",
+        if (rideId != null) arrayOf(rideId.toString()) else null,
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) {
+                fun d(col: String) = c.doubleOrNull(3 + CLIMB_COLUMNS.indexOf(col))
+                fun l(col: String) = c.getLong(3 + CLIMB_COLUMNS.indexOf(col))
+                add(
+                    StoredClimb(
+                        id = c.getLong(0),
+                        rideId = c.getLong(1),
+                        hillId = c.longOrNull(2),
+                        stats = ClimbStats(
+                            startMs = l("start_ms"), endMs = l("end_ms"),
+                            gainM = d("gain_m") ?: 0.0, lengthM = d("length_m") ?: 0.0,
+                            startLat = d("start_lat"), startLon = d("start_lon"), endLat = d("end_lat"), endLon = d("end_lon"),
+                            entryKmh = d("entry_kmh"), exitKmh = d("exit_kmh"), minKmh = d("min_kmh"),
+                            fuelMl = d("fuel_ml"),
+                            avgRpm = d("avg_rpm"), maxRpm = d("max_rpm"), avgPedal = d("avg_pedal"), avgLoad = d("avg_load"),
+                            fullThrottleS = d("full_throttle_s") ?: 0.0,
+                            gearShifts = l("gear_shifts").toInt(),
+                            rpmPerKmh = d("rpm_per_kmh"), richShare = d("rich_share"),
+                            avgTimingAdv = d("avg_timing"), avgIat = d("avg_iat"),
+                            stoppedS = d("stopped_s") ?: 0.0,
+                            altitudeSource = AltitudeSource.entries.getOrElse(l("alt_source").toInt()) { AltitudeSource.NONE },
+                        ),
+                    )
+                )
+            }
+        }
+    }
+
+    fun hillNames(): Map<Long, String> = readableDatabase.rawQuery("SELECT id, name FROM hills", null).use { c ->
+        buildMap { while (c.moveToNext()) put(c.getLong(0), c.getString(1)) }
+    }
+
+    /** A new hill, named "Hill <n>" until the user renames it. */
+    fun createHill(): Long {
+        val db = writableDatabase
+        val id = db.insert("hills", null, ContentValues().apply { put("name", "") })
+        db.execSQL("UPDATE hills SET name = ? WHERE id = ?", arrayOf<Any>("Hill $id", id))
+        return id
+    }
+
+    fun renameHill(id: Long, name: String) {
+        writableDatabase.execSQL("UPDATE hills SET name = ? WHERE id = ?", arrayOf<Any>(name, id))
+    }
+
     fun deleteRide(id: Long) {
+        writableDatabase.delete("climbs", "ride_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("samples", "ride_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("rides", "id = ?", arrayOf(id.toString()))
     }
@@ -224,6 +333,23 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
     private fun Cursor.longOrNull(i: Int): Long? = if (isNull(i)) null else getLong(i)
 
     companion object {
+        private val CLIMB_COLUMNS = listOf(
+            "start_ms", "end_ms", "gain_m", "length_m", "start_lat", "start_lon", "end_lat", "end_lon",
+            "entry_kmh", "exit_kmh", "min_kmh", "fuel_ml", "avg_rpm", "max_rpm", "avg_pedal", "avg_load",
+            "full_throttle_s", "gear_shifts", "rpm_per_kmh", "rich_share", "avg_timing", "avg_iat", "stopped_s", "alt_source",
+        )
+        private val CLIMB_INT_COLUMNS = setOf("start_ms", "end_ms", "gear_shifts", "alt_source")
+
+        private fun climbValues(c: ClimbStats): List<Pair<String, Any?>> = listOf(
+            "start_ms" to c.startMs, "end_ms" to c.endMs, "gain_m" to c.gainM, "length_m" to c.lengthM,
+            "start_lat" to c.startLat, "start_lon" to c.startLon, "end_lat" to c.endLat, "end_lon" to c.endLon,
+            "entry_kmh" to c.entryKmh, "exit_kmh" to c.exitKmh, "min_kmh" to c.minKmh, "fuel_ml" to c.fuelMl,
+            "avg_rpm" to c.avgRpm, "max_rpm" to c.maxRpm, "avg_pedal" to c.avgPedal, "avg_load" to c.avgLoad,
+            "full_throttle_s" to c.fullThrottleS, "gear_shifts" to c.gearShifts, "rpm_per_kmh" to c.rpmPerKmh,
+            "rich_share" to c.richShare, "avg_timing" to c.avgTimingAdv, "avg_iat" to c.avgIat,
+            "stopped_s" to c.stoppedS, "alt_source" to c.altitudeSource.ordinal,
+        ).also { check(it.map { p -> p.first } == CLIMB_COLUMNS) }
+
         /** Counts runs of non-zero flags: 0,1,1,0,-1,0 = 2 shifts. */
         fun countShifts(flags: List<Double?>): Int {
             var n = 0
@@ -237,6 +363,6 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
 
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 8 // 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
+        const val VERSION = 9 // 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
     }
 }

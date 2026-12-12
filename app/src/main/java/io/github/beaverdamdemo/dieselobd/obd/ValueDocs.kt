@@ -124,6 +124,11 @@ object ValueDocs {
             "Fuel use right now in litres per 100 km: fuel flow ÷ speed. 0 when coasting with fuel cut; empty below 5 km/h, where it would head for infinity. Uses the car's own fuel rate if it reports one, otherwise the calculated petrol fuel flow. Not available on the BMW F31 (no fuel rate over standard OBD2).",
             "Calculated by this app from fuel rate (PID 0x5E, or calculated) and Speed (PID 0x0D)",
         ),
+        DerivedKeys.PHONE_ALT to ValueDoc(
+            DerivedKeys.PHONE_ALT, "Altitude (barometer)", "m",
+            "Altitude worked out from the air pressure measured by the phone's own barometer. The absolute height can be off by tens of metres (the weather changes air pressure), but changes in height are precise to well under a metre – far better than GPS altitude. Used to find climbs. Empty on phones without a pressure sensor.",
+            "Phone pressure sensor, converted with the standard atmosphere (1013.25 hPa at sea level)",
+        ),
         WARMUP_KEY to ValueDoc(
             WARMUP_KEY, "Warm-up", "min:s",
             "Time since the engine was started until coolant reached 87 °C. Counting uses the engine run time (PID 0x1F) if the car reports it. \"Warm at connect\" = the engine was already warm when the adapter connected.",

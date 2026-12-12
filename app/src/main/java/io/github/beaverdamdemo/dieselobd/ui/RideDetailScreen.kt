@@ -33,7 +33,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.beaverdamdemo.dieselobd.ObdManager
+import io.github.beaverdamdemo.dieselobd.data.ClimbAnalysis
+import io.github.beaverdamdemo.dieselobd.data.ClimbDetector
+import io.github.beaverdamdemo.dieselobd.data.ClimbLog
 import io.github.beaverdamdemo.dieselobd.data.CsvExporter
+import io.github.beaverdamdemo.dieselobd.data.StoredClimb
 import io.github.beaverdamdemo.dieselobd.data.Ride
 import io.github.beaverdamdemo.dieselobd.data.RideReview
 import io.github.beaverdamdemo.dieselobd.data.RpmLoadGrid
@@ -78,6 +82,9 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
     var routeKey by remember { mutableStateOf(Pids.RPM.key) }
     var saving by remember { mutableStateOf(false) }
     var infoKey by remember { mutableStateOf<String?>(null) }
+    var climbs by remember { mutableStateOf<List<StoredClimb>>(emptyList()) }
+    var hillNames by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    var altitude by remember { mutableStateOf<ClimbAnalysis?>(null) }
 
     // System "Save as" screen: the side menu lists phone storage, Google Drive, etc.
     val saveLauncher = rememberLauncherForActivityResult(
@@ -106,6 +113,12 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             samples = ObdManager.db.samples(rideId)
             review = samples?.let { RideReview.from(it) }
             rpmLoad = samples?.let { RpmLoadGrid.fromSamples(it) }
+            // Rides from before the climb log (or an older detector) are analysed now.
+            val needs = ride?.let { r -> r.endMs != null && rideId in ObdManager.db.ridesNeedingClimbs(ClimbDetector.VERSION) } == true
+            if (needs) runCatching { ClimbLog.detect(ObdManager.db, rideId) }
+            climbs = ObdManager.db.climbs(rideId)
+            hillNames = ObdManager.db.hillNames()
+            altitude = samples?.let { ClimbDetector.analyse(it) }
         }
     }
 
@@ -137,6 +150,13 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             fontSize = 13.sp, color = AppColors.Dim,
         )
         review?.let { DriveReviewPanel(it, Modifier.fillMaxWidth().panel(10.dp).padding(10.dp)) }
+        // Sample index ranges of the climbs, for shading charts and the route.
+        val climbRanges = climbs.map { c ->
+            val a = s.indexOfFirst { it.tMs >= c.stats.startMs }.coerceAtLeast(0)
+            val b = s.indexOfLast { it.tMs <= c.stats.endMs }.coerceAtLeast(a)
+            a..b
+        }
+        if (climbs.isNotEmpty()) RideClimbsPanel(climbs, hillNames, Modifier.fillMaxWidth().panel(10.dp).padding(10.dp))
         rpmLoad?.takeIf { it.totalS > 0 }?.let {
             RpmLoadMap(it, "RPM × load – where the engine spent its time", Modifier.fillMaxWidth(), mapHeight = 200.dp)
         }
@@ -156,7 +176,8 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
         }
 
         // Route preview, coloured by the selected value.
-        val gpsSamples = s.filter { it.lat != null && it.lon != null }
+        val gpsIdx = s.indices.filter { s[it].lat != null && s[it].lon != null }
+        val gpsSamples = gpsIdx.map { s[it] }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             ROUTE_COLOR_KEYS.forEach { (k, label) ->
                 FilterChip(selected = routeKey == k, onClick = { routeKey = k }, label = { Text(label, fontSize = 12.sp) })
@@ -166,8 +187,18 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             lats = gpsSamples.map { it.lat!! }.toDoubleArray(),
             lons = gpsSamples.map { it.lon!! }.toDoubleArray(),
             colorValues = gpsSamples.map { (it.values[routeKey] ?: Double.NaN).toFloat() }.toFloatArray(),
-            title = "Route (${gpsSamples.size} GPS points) – green = low, red = high",
+            title = "Route (${gpsSamples.size} GPS points) – green = low, red = high" +
+                if (climbs.isNotEmpty()) ", climbs outlined orange" else "",
+            highlight = if (climbs.isEmpty()) null else BooleanArray(gpsIdx.size) { j -> climbRanges.any { gpsIdx[j] in it } },
         )
+
+        // Altitude used to find climbs (smoothed), with the climbs shaded.
+        altitude?.takeIf { a -> a.altitude.any { !it.isNaN() } }?.let { a ->
+            LineChart(
+                "Altitude (${a.source.label}, smoothed)", "m", a.altitude.map { it.toFloat() }.toFloatArray(),
+                ClimbShade, 0, highlights = climbRanges,
+            )
+        }
 
         // A chart for every value recorded in this ride, in the logical order (RPM first),
         // with a small header per topic. Counters (odometer, distances…) are skipped.
@@ -183,7 +214,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
                 lastGroup = group
             }
             val doc = ValueDocs.forKey(key)
-            LineChart(doc?.name ?: key, doc?.unit.orEmpty(), values, AppColors.group(group), decimalsFor(key), onInfo = { infoKey = key })
+            LineChart(doc?.name ?: key, doc?.unit.orEmpty(), values, AppColors.group(group), decimalsFor(key), onInfo = { infoKey = key }, highlights = climbRanges)
         }
     }
 

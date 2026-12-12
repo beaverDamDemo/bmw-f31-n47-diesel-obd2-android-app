@@ -43,6 +43,24 @@ Open questions:
 
 The app automatically finds **long enough uphill sections** during a ride, saves data about each one, and keeps a log of them, so I can compare how I drove a given hill and what the result was.
 
+**Goal:** find out which way of driving uphill uses the least fuel (needs the Polo: the BMW gives no fuel data over standard OBD2, unless it answers PID A2, injection quantity, which is worth checking in its scan).
+
+### Plan (2026-12-12)
+
+1. **Phone barometer altitude** (done): recorded as `phone_alt` while connected. About 10× more precise for height changes than GPS altitude (±10 m) or the car's baro PID (~8 m steps).
+2. **Climb detection + climb log** (done): after every ride (and once for older rides) the app finds climbs: ≥ 30 m up, ≥ 500 m long, ≥ 3 % average (`data/ClimbDetector.kt`). Altitude is taken as a function of distance driven, smoothed, and a climb only ends when the road drops a few metres, so flat bits don't split it. Each climb stores time, fuel (mL), entry/exit/min speed, RPM, pedal, load, full-throttle time, RPM per km/h (gear), share of time running rich, ignition timing, intake air, time stopped. Climbs with the same start and end (±250 m) are the same **hill**; hills can be renamed. Rides tab → **Climbs** shows the log per hill with the least-fuel attempt marked; the ride page lists its climbs and shades them on the charts, the route and an altitude chart.
+3. **Compare screen per hill** (next):
+   - Fuel vs time, one dot per attempt (bottom-left = better). Shows the trade-off: how many seconds each saved millilitre costs.
+   - Fuel vs average RPM, coloured by gear: answers "5th almost full vs 6th full".
+   - Correct fuel for momentum: entering fast and leaving slow is "free" energy (½·m·(v_in² − v_out²)), so attempts with different entry/exit speeds can be compared fairly.
+   - Mark attempts with stops (traffic) and leave them out of the comparison.
+   - **Fixed hill profile from offline map elevation** (decided 2026-12-12: offline data, not an online service, so routes never leave the phone). Once per hill, look up the ground height along the climb from an elevation dataset (e.g. Copernicus DEM / EU-DEM, ~25–30 m grid, ±5–10 m) downloaded once for the area (a few hundred MB per country; let the user pick the area). Every attempt on that hill is then measured against the same height gain, length and grade, so only the driving differs. The barometer stays the source for *finding* climbs: map elevation is ground height, not road height, and can be 10–50 m off on bridges, in tunnels and in cuttings. If the map profile and the barometer disagree a lot over a stretch, trust the barometer there.
+4. **Efficiency map** (later, optional): from speed, grade and acceleration estimate the power at the wheels (needs the Polo's mass, CdA ≈ 0.65 m², rolling resistance ≈ 0.012); divide by fuel power → efficiency per RPM × load cell. Shows where the 1.2 TSI is most efficient over all driving, not only climbs.
+
+**How to drive the experiment:** same hill, warm engine, same entry speed, change one thing per attempt (e.g. 4th at 3000 rpm / 5th at 2000 rpm with lots of pedal / 6th at 1500 rpm floored). The calculated fuel may be a few % off in absolute terms, but the same way every time, so comparisons hold.
+
+The original notes below are what each climb could save; most of it is now in step 2.
+
 ### Detection
 - Use **GPS altitude** (`alt_m`, already recorded) and/or **barometric pressure** (`baro`, PID 33, already polled; ~0.12 hPa per metre, so slow but steadier than GPS altitude).
 - Smooth the altitude (GPS altitude is noisy) and look for a section where the climb is steady:

@@ -48,6 +48,7 @@ object AppColors {
         ValueGroup.EXHAUST -> Color(0xFFB9A3E3)
         ValueGroup.ELECTRICAL -> Color(0xFFB5D98A)
         ValueGroup.COUNTERS -> Color(0xFF90A4AE)
+        ValueGroup.PHONE -> Color(0xFFE0E0E0)
     }
 }
 
