@@ -157,6 +157,29 @@ object ObdParser {
         return MonitorStatus(milOn = data[0] and 0x80 != 0, dtcCount = data[0] and 0x7F)
     }
 
+    /** Diesel or petrol from the answer to 0101 (byte B bit 3 = compression ignition). */
+    fun parseEngineType(lines: List<String>): EngineType {
+        val data = parseMode01(lines, 0x01) ?: return EngineType.UNKNOWN
+        if (data.size < 2) return EngineType.UNKNOWN
+        return if (data[1] and 0x08 != 0) EngineType.DIESEL else EngineType.PETROL
+    }
+
+    /**
+     * VIN from the answer to 0902: "49 02 <count>" then 17 ASCII characters, either as one
+     * multi-frame CAN message or (older protocols) as several "49 02 <n> ..." lines.
+     */
+    fun parseVin(lines: List<String>): String? {
+        val chars = StringBuilder()
+        for (msg in messages(lines)) {
+            if (msg.size < 4 || msg[0] != 0x49 || msg[1] != 0x02) continue
+            for (b in msg.copyOfRange(3, msg.size)) {
+                val c = b.toChar()
+                if (c in '0'..'9' || c in 'A'..'Z') chars.append(c)
+            }
+        }
+        return chars.toString().takeLast(17).takeIf { it.length == 17 }
+    }
+
     /** Mode 02 (freeze frame) answer: 42 <pid> <frame> <data...>. Returns data bytes. */
     fun parseMode02(lines: List<String>, pid: Int): IntArray? {
         for (msg in messages(lines)) {

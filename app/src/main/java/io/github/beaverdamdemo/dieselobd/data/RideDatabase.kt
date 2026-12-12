@@ -237,6 +237,6 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
 
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 7 // 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %
+        const val VERSION = 8 // 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
     }
 }

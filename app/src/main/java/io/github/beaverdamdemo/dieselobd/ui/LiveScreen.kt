@@ -74,6 +74,7 @@ import io.github.beaverdamdemo.dieselobd.PidState
 import io.github.beaverdamdemo.dieselobd.WarmupStatus
 import io.github.beaverdamdemo.dieselobd.obd.BluetoothClassicTransport
 import io.github.beaverdamdemo.dieselobd.obd.DemoTransport
+import io.github.beaverdamdemo.dieselobd.obd.EngineType
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
@@ -122,6 +123,13 @@ private val COOLANT_COLOR = ramp(40.0 to Cold, 80.0 to Normal, 102.0 to Normal, 
 private val OIL_COLOR = ramp(40.0 to Cold, 85.0 to Normal, 115.0 to Normal, 122.0 to AppColors.Warn, 130.0 to AppColors.Bad)
 /** Diesel: past ~3000 rpm it turns orange, red near the limiter. */
 private val RPM_COLOR = ramp(2800.0 to Normal, 3500.0 to AppColors.Warn, 4200.0 to AppColors.Bad)
+/** Petrol revs much higher: orange past ~5000, red near the ~6200 limiter. */
+private val PETROL_RPM_COLOR = ramp(4500.0 to Normal, 5300.0 to AppColors.Warn, 6000.0 to AppColors.Bad)
+/** Lambda: amber when running rich (full load enrichment), white near 1, blue when lean / fuel cut. */
+private val LAMBDA_COLOR = ramp(0.85 to Effort, 0.97 to Normal, 1.03 to Normal, 1.3 to Cold)
+private val AFR_COLOR = ramp(12.5 to Effort, 14.3 to Normal, 15.1 to Normal, 19.0 to Cold)
+/** Fuel trims: within ±10 % is normal; beyond that the engine is correcting a lot (leak, injector, sensor). */
+private val TRIM_COLOR = ramp(-25.0 to AppColors.Bad, -15.0 to AppColors.Warn, -10.0 to Normal, 10.0 to Normal, 15.0 to AppColors.Warn, 25.0 to AppColors.Bad)
 /** How hard the engine is asked to work: white when cruising, amber at full effort. */
 private val BOOST_COLOR = ramp(0.3 to Normal, 1.6 to Effort)
 private val LOAD_COLOR = ramp(40.0 to Normal, 100.0 to Effort)
@@ -143,7 +151,7 @@ private val AMBIENT_COLOR = ramp(1.0 to Cold, 5.0 to Normal)
  * This order only decides WHICH values are shown; on screen they are arranged in the logical
  * [ValueOrder] (RPM first, then the rest of engine, air & turbo, fuel, temperatures…).
  */
-private val PRIORITY = listOf(
+private val DIESEL_PRIORITY = listOf(
     tile(Pids.RPM, RPM_COLOR),
     tile(Pids.SPEED),
     tile(Pids.PEDAL, PEDAL_COLOR),
@@ -160,6 +168,7 @@ private val PRIORITY = listOf(
     tile(Pids.TORQUE_ACT),
     tile(Pids.IAT, IAT_COLOR),
     tile(Pids.FUEL_RATE),
+    TileSpec(DerivedKeys.FUEL_L100, "Fuel now", "L/100", 1),
     tile(Pids.OIL, OIL_COLOR),
     tile(Pids.EGR_CMD),
     tile(Pids.THROTTLE),
@@ -174,25 +183,66 @@ private val PRIORITY = listOf(
     TileSpec(DerivedKeys.VOLTAGE, "Batt", "V", 1, VOLTAGE_COLOR),
     tile(Pids.AMBIENT, AMBIENT_COLOR),
 )
+
+/** Petrol engine (e.g. VW 1.2 TSI): mixture, ignition and fuel use instead of rail, EGR and DPF. */
+private val PETROL_PRIORITY = listOf(
+    tile(Pids.RPM, PETROL_RPM_COLOR),
+    tile(Pids.SPEED),
+    tile(Pids.PEDAL, PEDAL_COLOR),
+    TileSpec(DerivedKeys.BOOST, "Boost", "bar", 2, BOOST_COLOR),
+    tile(Pids.COOLANT, COOLANT_COLOR),
+    tile(Pids.LOAD, LOAD_COLOR),
+    TileSpec(DerivedKeys.FUEL_L100, "Fuel now", "L/100", 1),
+    tile(Pids.LAMBDA, LAMBDA_COLOR),
+    tile(Pids.LAMBDA_V, LAMBDA_COLOR),
+    tile(Pids.LAMBDA_CMD, LAMBDA_COLOR),
+    tile(Pids.TIMING_ADV),
+    tile(Pids.STFT, TRIM_COLOR),
+    tile(Pids.LTFT, TRIM_COLOR),
+    tile(Pids.FUEL_RATE),
+    TileSpec(DerivedKeys.FUEL_CALC, "Fuel", "L/h", 1),
+    tile(Pids.MAF),
+    tile(Pids.IAT, IAT_COLOR),
+    tile(Pids.OIL, OIL_COLOR),
+    tile(Pids.THROTTLE),
+    TileSpec(DerivedKeys.AFR, "AFR", ":1", 1, AFR_COLOR),
+    tile(Pids.CAT_TEMP),
+    tile(Pids.FUEL_SYS),
+    TileSpec(DerivedKeys.VOLTAGE, "Batt", "V", 1, VOLTAGE_COLOR),
+    tile(Pids.AMBIENT, AMBIENT_COLOR),
+)
+
+private fun priority(engine: EngineType) = if (engine == EngineType.PETROL) PETROL_PRIORITY else DIESEL_PRIORITY
+
 private const val TILE_COUNT = 12
 private const val EXTRA_COUNT = 6
 /** Live pages of [TILE_COUNT] tiles each; page 1 is the main one above, the rest hold what is left. */
 private const val MAX_PAGES = 3
 
 /**
- * Candidates for pages 2 and 3: every PID (plus RPM per km/h) that is not already in [PRIORITY].
- * Raw MAP and absolute boost target are left out: they are shown as Boost / Boost target.
+ * Candidates for pages 2 and 3: every PID (plus calculated values) that is not already in the
+ * priority list. Raw MAP and absolute boost target are left out: they are shown as Boost / Boost target.
  */
-private val MORE: List<TileSpec> = run {
-    val inPriority = PRIORITY.map { it.key }.toSet()
+private fun more(engine: EngineType): List<TileSpec> {
+    val inPriority = priority(engine).map { it.key }.toSet()
     val hidden = setOf(Pids.MAP.key, Pids.BOOST_CMD.key)
-    Pids.ALL.filter { it.key !in inPriority && it.key !in hidden }.map { tile(it) } +
-        TileSpec(DerivedKeys.RPM_PER_KMH, "RPM / km/h", "", 1)
+    return Pids.ALL.filter { it.key !in inPriority && it.key !in hidden }.map { tile(it) } +
+        listOf(
+            TileSpec(DerivedKeys.RPM_PER_KMH, "RPM / km/h", "", 1),
+            TileSpec(DerivedKeys.AFR, "AFR", ":1", 1, AFR_COLOR),
+        ).filter { it.key !in inPriority }
 }
 
-private fun isAvailable(key: String, info: Map<String, PidInfo>): Boolean {
+private fun isAvailable(key: String, info: Map<String, PidInfo>, engine: EngineType): Boolean {
     if (info.isEmpty()) return true // Not scanned yet: show the defaults.
+    fun works(k: String) = info[k]?.state == PidState.WORKING
     if (key == DerivedKeys.VOLTAGE) return true
+    if (key == DerivedKeys.AFR) return works(Pids.LAMBDA.key) || works(Pids.LAMBDA_V.key)
+    // Measured and voltage-type lambda are the same thing: show the second only if the first is missing.
+    if (key == Pids.LAMBDA_V.key) return works(key) && !works(Pids.LAMBDA.key)
+    val petrolCalc = engine == EngineType.PETROL && works(Pids.MAF.key) && !works(Pids.FUEL_RATE.key)
+    if (key == DerivedKeys.FUEL_CALC) return petrolCalc
+    if (key == DerivedKeys.FUEL_L100) return petrolCalc || (works(Pids.FUEL_RATE.key) && works(Pids.SPEED.key))
     if (key == DerivedKeys.BOOST) return info[Pids.MAP.key]?.state == PidState.WORKING
     if (key == DerivedKeys.BOOST_TARGET) return info[Pids.BOOST_CMD.key]?.state == PidState.WORKING
     if (key == DerivedKeys.RPM_PER_KMH) return info[Pids.RPM.key]?.state == PidState.WORKING && info[Pids.SPEED.key]?.state == PidState.WORKING
@@ -206,20 +256,22 @@ private val logical = compareBy<TileSpec> { ValueOrder.index(it.key) }
  * the car answers (as before); pages 2 and 3 = everything else it answers, only as many pages as
  * there are values for. Before the first scan only page 1 exists (we don't know what works yet).
  */
-private fun choosePages(info: Map<String, PidInfo>): List<List<TileSpec>> {
-    val avail = if (info.isEmpty()) PRIORITY else PRIORITY.filter { isAvailable(it.key, info) }
+private fun choosePages(info: Map<String, PidInfo>, engine: EngineType): List<List<TileSpec>> {
+    val prio = priority(engine)
+    val avail = if (info.isEmpty()) prio else prio.filter { isAvailable(it.key, info, engine) }
     // Battery voltage always goes into the small line, never takes a big tile.
     val tiles = avail.filter { it.key != DerivedKeys.VOLTAGE }
     val main = tiles.take(TILE_COUNT).sortedWith(logical)
     if (info.isEmpty()) return listOf(main)
-    val rest = (tiles.drop(TILE_COUNT) + MORE.filter { isAvailable(it.key, info) }).sortedWith(logical)
+    val rest = (tiles.drop(TILE_COUNT) + more(engine).filter { isAvailable(it.key, info, engine) }).sortedWith(logical)
     return listOf(main) + rest.chunked(TILE_COUNT).take(MAX_PAGES - 1)
 }
 
 /** The small line under the tiles: the most important values that are NOT on the page shown. */
-private fun chooseExtras(info: Map<String, PidInfo>, page: List<TileSpec>): List<TileSpec> {
+private fun chooseExtras(info: Map<String, PidInfo>, engine: EngineType, page: List<TileSpec>): List<TileSpec> {
     val onPage = page.map { it.key }.toSet()
-    val avail = if (info.isEmpty()) PRIORITY else PRIORITY.filter { isAvailable(it.key, info) }
+    val prio = priority(engine)
+    val avail = if (info.isEmpty()) prio else prio.filter { isAvailable(it.key, info, engine) }
     return avail.filter { it.key !in onPage }.take(EXTRA_COUNT).sortedWith(logical)
 }
 
@@ -232,11 +284,12 @@ fun LiveScreen() {
     val gps by ObdManager.gps.collectAsStateWithLifecycle()
     val pidInfo by ObdManager.pidInfo.collectAsStateWithLifecycle()
     val warmup by ObdManager.warmup.collectAsStateWithLifecycle()
-    val pages = remember(pidInfo) { choosePages(pidInfo) }
+    val engine = conn.engine
+    val pages = remember(pidInfo, engine) { choosePages(pidInfo, engine) }
     // Page 1 is the default every time the Live tab opens; swipe or tap 2/3 for the rest.
     val pager = rememberPagerState(pageCount = { pages.size })
     val currentPage = pages.getOrElse(pager.currentPage) { pages.first() }
-    val extras = remember(pidInfo, currentPage) { chooseExtras(pidInfo, currentPage) }
+    val extras = remember(pidInfo, engine, currentPage) { chooseExtras(pidInfo, engine, currentPage) }
     val btOn by ObdManager.bluetoothOn.collectAsStateWithLifecycle()
     val retryAt by ObdManager.autoRetryAt.collectAsStateWithLifecycle()
     val stopMin by ObdManager.autoStopMinutes.collectAsStateWithLifecycle()
@@ -305,7 +358,7 @@ fun LiveScreen() {
                                 val spec = tiles.getOrNull(r * cols + c)
                                 Box(Modifier.weight(1f).fillMaxSize()) {
                                     if (spec != null) {
-                                        ValueTile(spec, live[spec.key], now, isAvailable(spec.key, pidInfo)) { infoKey = spec.key }
+                                        ValueTile(spec, live[spec.key], now, isAvailable(spec.key, pidInfo, engine)) { infoKey = spec.key }
                                     }
                                 }
                             }
@@ -544,7 +597,17 @@ private fun DevicePickerDialog(onDismiss: () -> Unit, btOn: Boolean, onEnableBlu
                             }.padding(vertical = 10.dp)
                         ) {
                             Text("Demo mode (simulated car)", fontWeight = FontWeight.Bold, color = AppColors.Accent)
-                            Text("Try the app without a car", fontSize = 12.sp, color = AppColors.Dim)
+                            Text("Try the app without a car – BMW 320d diesel", fontSize = 12.sp, color = AppColors.Dim)
+                        }
+                        HorizontalDivider()
+                        Column(
+                            Modifier.fillMaxWidth().clickable {
+                                ObdManager.connect(DemoTransport(petrol = true))
+                                onDismiss()
+                            }.padding(vertical = 10.dp)
+                        ) {
+                            Text("Demo mode – petrol", fontWeight = FontWeight.Bold, color = AppColors.Accent)
+                            Text("Simulated VW Polo 1.2 TSI", fontSize = 12.sp, color = AppColors.Dim)
                         }
                     }
                 }

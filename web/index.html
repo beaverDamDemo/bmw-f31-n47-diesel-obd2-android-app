@@ -37,7 +37,20 @@
         </label>
         <button id="sample" class="btn">Try a sample ride</button>
       </div>
-      <p class="fine">Your file is read only in this browser tab. Nothing is uploaded.</p>
+      <div id="drive" class="drive" hidden>
+        <button id="drive-open" class="btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 3h8l6 10-4 7H6l-4-7z"/><path d="M8 3l6 10h8M2 13h12l-4 7"/>
+          </svg>
+          Open from Google Drive
+        </button>
+        <ul id="drive-list" class="drive-list" hidden></ul>
+        <button id="drive-browse" class="btn small ghost" hidden>Browse Google Drive…</button>
+        <p id="drive-msg" class="fine" hidden></p>
+      </div>
+      <p class="fine">Your file is read only in this browser tab. Nothing is uploaded.
+        With <b>Back up rides to Google Drive</b> on (app → App tab), rides also appear under “Open from Google Drive”.</p>
       <p id="error" class="error" role="alert" hidden></p>
     </div>
   </main>
@@ -107,5 +120,7 @@
   <script src="js/charts.js"></script>
   <script src="js/heatmap.js"></script>
   <script src="js/main.js"></script>
+  <script src="js/drive-config.js"></script>
+  <script src="js/drive.js"></script>
 </body>
 </html>

@@ -180,3 +180,13 @@ select {
   position: absolute; pointer-events: none; white-space: nowrap; font-size: 12px;
   background: var(--surface); border: 1px solid var(--outline); border-radius: 6px; padding: 3px 8px;
 }
+
+/* "Open from Google Drive" on the start screen */
+.drive { margin-top: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.drive .btn svg { vertical-align: -3px; margin-right: 6px; }
+.drive-list { list-style: none; margin: 0; padding: 0; width: min(420px, 100%); max-height: 260px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 8px; }
+.drive-list li + li { border-top: 1px solid var(--border); }
+.drive-item { width: 100%; text-align: left; padding: 8px 12px; background: transparent; border: 0; color: var(--text);
+  font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.drive-item:hover, .drive-item:focus-visible { background: var(--tile); outline: none; }

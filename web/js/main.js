@@ -44,6 +44,9 @@
     reader.readAsText(file, "utf-8");
   }
 
+  // For js/drive.js ("Open from Google Drive").
+  window.DieselScopeViewer = { loadText, showError };
+
   el.file.addEventListener("change", () => { loadFile(el.file.files[0]); el.file.value = ""; });
   async function loadSample() {
     try {
@@ -56,7 +59,10 @@
   }
   el.sample.addEventListener("click", loadSample);
   if (location.hash === "#sample") loadSample(); // shareable demo link
-  el.drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") el.file.click(); });
+  el.drop.addEventListener("keydown", (e) => {
+    // Only the drop area itself; Enter on a button inside it (e.g. Google Drive) does its own thing.
+    if (e.target === el.drop && (e.key === "Enter" || e.key === " ")) el.file.click();
+  });
 
   // Drop anywhere on the page, on the start screen or on top of an open ride.
   let dragDepth = 0;

@@ -52,6 +52,14 @@ class Elm327(private val transport: ObdTransport) {
     var useResponseCount: Boolean = false
         private set
 
+    /** Diesel or petrol, from 0101. Read during [initialize]. */
+    var engineType: EngineType = EngineType.UNKNOWN
+        private set
+
+    /** Vehicle identification number (0902), or null if the car doesn't give it. */
+    var vin: String? = null
+        private set
+
     fun start(scope: CoroutineScope) {
         readerJob = scope.launch(Dispatchers.IO) {
             val buf = ByteArray(512)
@@ -120,7 +128,7 @@ class Elm327(private val transport: ObdTransport) {
 
     /**
      * Resets and configures the adapter, then finds the car's protocol.
-     * The F31 uses ISO 15765-4 CAN (11 bit, 500 kbaud), so that is tried first.
+     * The F31 (and most cars from ~2008, e.g. the 2012 Polo) use ISO 15765-4 CAN (11 bit, 500 kbaud), so that is tried first.
      */
     suspend fun initialize(status: (String) -> Unit) {
         status("Resetting adapter…")
@@ -161,6 +169,10 @@ class Elm327(private val transport: ObdTransport) {
             base += 0x20
         }
         supportedPids = supported
+
+        status("Identifying the car…")
+        engineType = sendOrNull("0101", 2000)?.let { ObdParser.parseEngineType(it) } ?: EngineType.UNKNOWN
+        vin = sendOrNull("0902", 3000)?.let { ObdParser.parseVin(it) }
 
         // Check if the "response count" speed-up works with this adapter.
         val fast = sendOrNull("010C1", 1500)

@@ -24,6 +24,7 @@ Min Android 12 (API 31), target API 37.
 | **Gear shifts** | Detected from RPM ÷ speed (`obd/GearShiftDetector.kt`, no gear PID in standard OBD2): the ratio is fixed in each gear, a shift = it leaves one steady level and settles at another. CSV columns `rpm_per_kmh` and `gear_shift` (1 = up, -1 = down, 0 = none). Live tab flashes ▲/▼ SHIFT. Not detected below 10 km/h or at idle rpm (clutch/neutral). |
 | **Rides** | List of rides → detail with stats, a GPS route preview coloured by RPM/speed/pedal/load/boost, charts, **CSV export**: **Save to…** (system Save screen → Google Drive, phone storage…) or **Share CSV** (e-mail, apps…), delete. |
 | **BMW module scan** | Diagnostics tab: asks 10 main F30/F31 modules (DDE, EGS, ZGW, FEM, KOMBI, DSC, EPS, ACSM, IHKA, head unit) over BMW extended addressing to identify themselves (VIN, part / serial / software number). **Read-only by construction:** `BmwReadOnly` only lets 3E 00 and 22 xx xx through (`obd/BmwModuleScan.kt`). Results go to the diagnostic report. Demo mode simulates 6 modules. |
+| **Petrol cars** (e.g. VW Polo 1.2 TSI) | The app reads diesel/petrol (PID 01) and the VIN on connect. Petrol: measured and target lambda, air–fuel ratio, short/long fuel trims, fuel system status (closed loop / enrichment / fuel cut), ignition timing, O2 sensor after the catalyst, and **fuel use** (L/h and L/100 km) calculated from air flow and lambda (`obd/EngineType.kt` → `FuelCalc`). The Live tab puts these first; no DPF warning (a petrol catalyst is always hot). The PID scan is saved per car (VIN), so one adapter can move between cars. Demo mode has a petrol car too. |
 | **Diagnostics** | Check engine light status, stored / pending / permanent fault codes with descriptions (common N47 codes built in), freeze frame, clear codes (with confirmation). Raw **terminal** to send ELM327/OBD commands by hand. **Save diagnostic report…** writes one text file (app/phone info, adapter + protocol, PID scan with raw replies, BMW link test, connection events, adapter traffic, crashes) via the system Save screen – e.g. to Google Drive. |
 
 ## Ride viewer (desktop)
@@ -34,6 +35,21 @@ Min Android 12 (API 31), target API 37.
 - **Online:** https://beaverdamdemo.github.io/bmw-f31-n47-diesel-obd2-android-app/. `.github/workflows/pages.yml` publishes `web/` to GitHub Pages on every push to `main` that touches it. One-time setup: repo Settings → Pages → Source: **GitHub Actions**. `…/#sample` opens the sample ride directly.
 - Plain HTML + JS, no build step. Leaflet (map, OpenStreetMap tiles) and uPlot (charts) load from a CDN. Names and units come from the CSV's `#` legend, so new values in the app show up in the viewer without changes.
 - `web/sample-ride.csv` is **synthetic** demo data, not a real drive.
+
+## Google Drive backup
+**App → App tab → "Back up rides to Google Drive".** The first time, Google asks which account to use and to allow access. After that every finished ride is uploaded by itself as a CSV to a **DieselScope rides** folder in the user's own Drive (`drive/DriveSync.kt`). Rides that can't be sent (offline, permission expired) wait and go out when the app is next opened, after the next ride, or with **Sync now**. Already-uploaded rides are remembered and tagged in Drive, so nothing is uploaded twice. Scope is `drive.file`: the app and the website only ever see files they created or the user picked, never the rest of the Drive.
+
+**Website → "Open from Google Drive"** (`web/js/drive.js`): sign in with Google, then pick one of the rides listed, or use **Browse Google Drive…** (Google's file picker). Ride files reach the browser straight from Google; nothing passes through any other server. If Google shares `drive.file` access between the Android and the web client of the same Cloud project, the app's rides are listed right away; if not, a ride shows up in the list after it has been picked once.
+
+### One-time Google Cloud setup
+Until this is done the switch in the app fails with a Google error and the website hides the Drive button. Everything in **one** Google Cloud project (console.cloud.google.com):
+1. **APIs & Services → Library:** enable **Google Drive API** and **Google Picker API**.
+2. **OAuth consent screen** (Google Auth Platform): External; app name DieselScope; under **Data access** add the scope `…/auth/drive.file`. Then **Audience → Publish app** ("In production"). `drive.file` is a non-sensitive scope, so no Google review is needed. In "Testing" mode only listed test users can sign in, and their access expires after 7 days.
+3. **Clients → Create client → Android:** package `io.github.beaverdamdemo.dieselobd`, SHA-1 of the **release** key `E9:87:99:64:3B:D3:58:91:ED:E1:F8:7E:CE:7E:A8:43:11:34:90:18`. Create a second Android client with the **debug** key `9F:41:EB:1E:55:DD:CF:5B:D0:9A:95:9D:F8:13:3C:3E:A9:FF:3B:27` for builds run from Android Studio. (Check with `gradlew :app:signingReport`.) The app needs no client ID in its code: Google recognises it by package + signature.
+4. **Clients → Create client → Web application:** Authorised JavaScript origins `https://beaverdamdemo.github.io` (add `http://localhost:8000` for local testing). Copy the **client ID**.
+5. **Credentials → Create credentials → API key:** restrict it to the **Google Picker API**, application restriction "Websites": `https://beaverdamdemo.github.io/*` (and `http://localhost:8000/*`). Copy the key.
+6. **Project settings:** copy the **project number**.
+7. Put client ID, API key and project number into `web/js/drive-config.js` and push. These values are public by design (every visitor's browser gets them); steps 4 and 5 limit them to this website.
 
 ## Updates (GitHub Releases)
 - The app checks the GitHub repo set as `updateRepo` in `gradle.properties` **every time it opens**, and from **App tab → Check for updates**.

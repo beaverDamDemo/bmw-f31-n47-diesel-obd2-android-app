@@ -3,6 +3,7 @@ package io.github.beaverdamdemo.dieselobd
 import io.github.beaverdamdemo.dieselobd.obd.DemoTransport
 import io.github.beaverdamdemo.dieselobd.obd.Diagnostics
 import io.github.beaverdamdemo.dieselobd.obd.Elm327
+import io.github.beaverdamdemo.dieselobd.obd.EngineType
 import io.github.beaverdamdemo.dieselobd.obd.ObdParser
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import kotlinx.coroutines.runBlocking
@@ -107,6 +108,8 @@ class ObdParserTest {
             assertTrue(0x0C in elm.supportedPids)
             assertTrue(0x5E in elm.supportedPids) // from the 0140 bitmap
             assertFalse(0x31 in elm.supportedPids)
+            assertEquals(EngineType.DIESEL, elm.engineType)
+            assertEquals("WBA8K1100DEMO0000", elm.vin)
 
             val rpm = elm.readPid(Pids.RPM)
             assertNotNull(rpm)
@@ -190,5 +193,58 @@ class ObdParserTest {
         assertNull(ObdParser.decodePid(vgt, Pids.VGT_ACT))
         // 01A2: 0x0320 = 800/32 = 25 mg/stroke
         assertEquals(25.0, ObdParser.decodePid(lines("41A20320"), Pids.INJ_QTY)!!, 0.01)
+    }
+
+    @Test fun engineTypeFromMonitorStatus() {
+        // Byte B bit 3: 1 = compression ignition.
+        assertEquals(EngineType.DIESEL, ObdParser.parseEngineType(lines("4101000FE500")))
+        assertEquals(EngineType.PETROL, ObdParser.parseEngineType(lines("41010007E500")))
+        assertEquals(EngineType.UNKNOWN, ObdParser.parseEngineType(lines("NO DATA")))
+    }
+
+    @Test fun vinCanMultiFrame() {
+        val raw = "014\r0:490201575657\r1:5A5A5A36525A43\r2:44454D4F303031"
+        assertEquals("WVWZZZ6RZCDEMO001", ObdParser.parseVin(lines(raw)))
+    }
+
+    @Test fun vinOlderProtocolLines() {
+        // ISO 9141 / KWP: five "49 02 n" lines of 4 bytes, the first padded with zeros.
+        val raw = "490201000000 57\r49020256575A5A\r4902035A36525A\r490204434445 4D\r4902054F303031"
+        assertEquals("WVWZZZ6RZCDEMO001", ObdParser.parseVin(lines(raw)))
+        assertNull(ObdParser.parseVin(lines("NO DATA")))
+    }
+
+    @Test fun petrolMixturePids() {
+        assertEquals(1.0, ObdParser.decodePid(lines("413480008000"), Pids.LAMBDA)!!, 0.001)
+        assertEquals(0.88, ObdParser.decodePid(lines("413470A48000"), Pids.LAMBDA)!!, 0.001)
+        assertEquals(0.88, ObdParser.decodePid(lines("414470A4"), Pids.LAMBDA_CMD)!!, 0.001)
+        assertEquals(-6.25, ObdParser.decodePid(lines("410678"), Pids.STFT)!!, 0.001) // (120-128)*100/128
+        assertEquals(2.34, ObdParser.decodePid(lines("410783"), Pids.LTFT)!!, 0.01)
+        assertEquals(20.0, ObdParser.decodePid(lines("410EA8"), Pids.TIMING_ADV)!!, 0.01) // 168/2-64
+        assertEquals(2.0, ObdParser.decodePid(lines("41030200"), Pids.FUEL_SYS)!!, 0.001)
+        assertEquals(0.7, ObdParser.decodePid(lines("41158CFF"), Pids.O2_S2)!!, 0.001)
+    }
+
+    /** The petrol demo car identifies as petrol and answers lambda, but no diesel values. */
+    @Test fun petrolDemoCar() = runBlocking {
+        val transport = DemoTransport(petrol = true)
+        transport.connect()
+        val elm = Elm327(transport)
+        elm.start(this)
+        try {
+            elm.initialize { }
+            assertEquals(EngineType.PETROL, elm.engineType)
+            assertEquals("WVWZZZ6RZCDEMO001", elm.vin)
+            assertNotNull(elm.readPid(Pids.LAMBDA))
+            assertNotNull(elm.readPid(Pids.LAMBDA_CMD))
+            assertNotNull(elm.readPid(Pids.TIMING_ADV))
+            assertNotNull(elm.readPid(Pids.STFT))
+            assertNotNull(elm.readPid(Pids.MAF))
+            assertNull(elm.readPid(Pids.RAIL))
+            assertNull(elm.readPid(Pids.DPF_TEMP))
+            assertNull(elm.readPid(Pids.FUEL_RATE))
+        } finally {
+            elm.close()
+        }
     }
 }

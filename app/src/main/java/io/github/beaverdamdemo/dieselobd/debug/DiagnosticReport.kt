@@ -51,6 +51,7 @@ object DiagnosticReport {
         appendLine("Adapter: ${c.device.ifEmpty { "-" }}")
         appendLine("ELM version: ${c.elmVersion.ifEmpty { "-" }}")
         appendLine("Protocol: ${c.protocol.ifEmpty { "-" }}")
+        appendLine("Engine: ${c.engine.label}   VIN: ${c.vin ?: "-"}")
         appendLine("Fast mode (response count): ${c.fastMode}")
         appendLine("Poll rate: %.2f Hz".format(Locale.US, ObdManager.pollHz.value))
         appendLine("Supported PIDs reported by the car: " +

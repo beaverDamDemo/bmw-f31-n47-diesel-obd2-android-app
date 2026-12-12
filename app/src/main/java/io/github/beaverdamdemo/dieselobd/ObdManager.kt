@@ -26,6 +26,7 @@ import io.github.beaverdamdemo.dieselobd.obd.BmwModuleScanner
 import io.github.beaverdamdemo.dieselobd.obd.BmwUds
 import io.github.beaverdamdemo.dieselobd.data.Sample
 import io.github.beaverdamdemo.dieselobd.debug.DebugLog
+import io.github.beaverdamdemo.dieselobd.drive.DriveSync
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Diagnostics
 import io.github.beaverdamdemo.dieselobd.obd.DpfRegenDetector
@@ -36,6 +37,8 @@ import io.github.beaverdamdemo.dieselobd.obd.GearShiftDetector
 import io.github.beaverdamdemo.dieselobd.obd.ObdDisconnectedException
 import io.github.beaverdamdemo.dieselobd.obd.ObdException
 import io.github.beaverdamdemo.dieselobd.obd.ObdParser
+import io.github.beaverdamdemo.dieselobd.obd.EngineType
+import io.github.beaverdamdemo.dieselobd.obd.FuelCalc
 import io.github.beaverdamdemo.dieselobd.obd.ObdTransport
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.service.ObdService
@@ -73,6 +76,10 @@ data class ConnectionStatus(
     val supportedPids: Set<Int> = emptySet(),
     /** True while trying to get a dropped link back (recording keeps running meanwhile). */
     val reconnecting: Boolean = false,
+    /** Diesel or petrol, as the engine computer reports it (0101). */
+    val engine: EngineType = EngineType.UNKNOWN,
+    /** Vehicle identification number, if the car gives it (0902). */
+    val vin: String? = null,
 )
 
 data class LiveValue(val value: Double, val timeMs: Long)
@@ -273,6 +280,7 @@ object ObdManager {
     fun init(context: Context) {
         app = context.applicationContext
         db = RideDatabase(app)
+        DriveSync.init(app, db)
         scope.launch(Dispatchers.IO) { runCatching { db.repairUnfinishedRides() } }
         _autoConnect.value = prefs().getBoolean(PREF_AUTO_CONNECT, true)
         _autoStopMinutes.value = prefs().getInt(PREF_AUTO_STOP_MIN, 3)
@@ -344,6 +352,7 @@ object ObdManager {
     /** Called from the activity's onStart/onStop: auto-connect only runs while the app is on screen. */
     fun setAppVisible(visible: Boolean) {
         appVisible = visible
+        if (visible) DriveSync.requestSync() // Rides that could not be uploaded earlier.
         if (visible) {
             RideNotifier.cancel(app)
             // Re-arm the Bluetooth prompt only for a real return to the app, not for coming back
@@ -447,9 +456,11 @@ object ObdManager {
                     e.initialize { msg -> _connection.update { it.copy(message = msg) } }
                     // Ask the car for every PID we know once; after a quick reconnect the
                     // previous result is still valid.
+                    // The result is saved per car (VIN), so moving the adapter to another car rescans.
                     if (!everConnected) {
-                        if (loadCachedScan(transport.name)) DebugLog.event("PID scan: using the saved result for this adapter")
-                        else probeAll(e)
+                        val car = carKey(transport.name, e)
+                        if (loadCachedScan(car)) DebugLog.event("PID scan: using the saved result for this car")
+                        else probeAll(e, car)
                     }
                     _connection.value = ConnectionStatus(
                         state = ConnState.CONNECTED,
@@ -459,10 +470,13 @@ object ObdManager {
                         elmVersion = e.elmVersion,
                         fastMode = e.useResponseCount,
                         supportedPids = e.supportedPids,
+                        engine = e.engineType,
+                        vin = e.vin,
                     )
                     DebugLog.setupDone()
                     DebugLog.event(
                         "Connected: ${e.elmVersion} / ${e.protocolName} / fast mode ${e.useResponseCount} / " +
+                            "${e.engineType.label} engine, VIN ${e.vin ?: "not reported"} / " +
                             "${_pidInfo.value.count { it.value.state == PidState.WORKING }} working PIDs"
                     )
                     everConnected = true
@@ -534,7 +548,7 @@ object ObdManager {
     private fun working(key: String) = _pidInfo.value[key]?.state == PidState.WORKING
 
     /** Tries every PID in the catalog and records which ones give real values. */
-    private suspend fun probeAll(e: Elm327) {
+    private suspend fun probeAll(e: Elm327, car: String) {
         _scanning.value = true
         try {
             val out = LinkedHashMap<String, PidInfo>()
@@ -551,21 +565,27 @@ object ObdManager {
             }
             _pidInfo.value = out
             _live.update { it + fresh }
-            _connection.value.device.takeIf { it.isNotEmpty() }?.let { saveScan(it, out) }
+            saveScan(car, out)
         } finally {
             _scanning.value = false
         }
     }
 
-    // The scan result is remembered per adapter, so the next connect skips the ~20 s scan.
-    private fun scanPrefKey(device: String) = "pid_scan_" + device
+    /**
+     * Identifies the car for the saved scan: the VIN if it gives one, else the adapter plus
+     * diesel/petrol (so at least a BMW diesel and a VW petrol on the same adapter don't mix).
+     */
+    private fun carKey(adapter: String, e: Elm327): String = e.vin ?: "$adapter|${e.engineType.name}"
 
-    private fun saveScan(device: String, info: Map<String, PidInfo>) {
-        prefs().edit().putString(scanPrefKey(device), info.entries.joinToString(";") { "${it.key}=${it.value.state.name}" }).apply()
+    // The scan result is remembered per car, so the next connect skips the ~20 s scan.
+    private fun scanPrefKey(car: String) = "pid_scan_car_" + car
+
+    private fun saveScan(car: String, info: Map<String, PidInfo>) {
+        prefs().edit().putString(scanPrefKey(car), info.entries.joinToString(";") { "${it.key}=${it.value.state.name}" }).apply()
     }
 
-    private fun loadCachedScan(device: String): Boolean {
-        val raw = prefs().getString(scanPrefKey(device), null) ?: return false
+    private fun loadCachedScan(car: String): Boolean {
+        val raw = prefs().getString(scanPrefKey(car), null) ?: return false
         val cached = raw.split(';').mapNotNull { part ->
             val (k, v) = part.split('=').takeIf { it.size == 2 } ?: return@mapNotNull null
             val state = runCatching { PidState.valueOf(v) }.getOrNull() ?: return@mapNotNull null
@@ -670,7 +690,7 @@ object ObdManager {
         withPollingPaused { e ->
             val keep = _connection.value
             try {
-                probeAll(e)
+                probeAll(e, carKey(keep.device, e))
             } finally {
                 _connection.update { it.copy(message = keep.message) }
             }
@@ -749,11 +769,15 @@ object ObdManager {
                     merged[Pids.BOOST_CMD.key]?.takeIf { Pids.BOOST_CMD.key in updates && !it.value.isNaN() }?.let {
                         derived[DerivedKeys.BOOST_TARGET] = LiveValue(it.value - baro, it.timeMs)
                     }
+                    derived += fuelValues(merged, updates)
                     merged + derived
                 }
                 trackGear(updates)
                 trackRpmLoad(updates)
-                if (Pids.CAT_TEMP.key in updates || Pids.DPF_TEMP.key in updates) trackDpfRegen()
+                // A petrol catalyst runs at 400–800 °C all the time: no DPF there, no warning.
+                if (_connection.value.engine != EngineType.PETROL &&
+                    (Pids.CAT_TEMP.key in updates || Pids.DPF_TEMP.key in updates)
+                ) trackDpfRegen()
             }
 
             cycle++
@@ -765,6 +789,39 @@ object ObdManager {
                 hzCycles = 0
             }
         }
+    }
+
+    /**
+     * Air-fuel ratio and fuel use, worked out from this cycle's readings:
+     * - AFR from the measured lambda (petrol wide-band O2 sensor).
+     * - Petrol fuel flow (L/h) from air flow and lambda, when the car doesn't report a fuel rate.
+     * - L/100 km from whichever fuel flow exists (BMW: none, so nothing).
+     */
+    private fun fuelValues(merged: Map<String, LiveValue>, updates: Map<String, LiveValue>): Map<String, LiveValue> {
+        val out = HashMap<String, LiveValue>()
+        val now = System.currentTimeMillis()
+        fun fresh(key: String) = merged[key]?.takeIf { now - it.timeMs <= Pids.maxAgeMs(key) }?.value
+        val lambda = fresh(Pids.LAMBDA.key) ?: fresh(Pids.LAMBDA_V.key)
+        if (lambda != null && (Pids.LAMBDA.key in updates || Pids.LAMBDA_V.key in updates)) {
+            out[DerivedKeys.AFR] = LiveValue(lambda * FuelCalc.STOICH_AFR, now)
+        }
+        // Fuel flow is computed when the air flow was read this cycle.
+        if (Pids.MAF.key !in updates) return out
+        var litresPerHour = fresh(Pids.FUEL_RATE.key)
+        if (litresPerHour == null && _connection.value.engine == EngineType.PETROL) {
+            litresPerHour = FuelCalc.litresPerHour(
+                mafGs = fresh(Pids.MAF.key),
+                lambdaMeasured = lambda,
+                lambdaCommanded = fresh(Pids.LAMBDA_CMD.key),
+                fuelSys = fresh(Pids.FUEL_SYS.key)?.toInt(),
+                pedalPct = fresh(Pids.PEDAL.key),
+                rpm = fresh(Pids.RPM.key),
+            )?.also { out[DerivedKeys.FUEL_CALC] = LiveValue(it, now) }
+        }
+        litresPerHour?.let { lh ->
+            FuelCalc.litresPer100Km(lh, fresh(Pids.SPEED.key))?.let { out[DerivedKeys.FUEL_L100] = LiveValue(it, now) }
+        }
+        return out
     }
 
     /** Pauses the live polling loop while [block] runs, so diagnostics get the adapter quickly. */
@@ -986,6 +1043,7 @@ object ObdManager {
                     _recording.value = null
                     recordJob = null
                     _ridesVersion.update { it + 1 }
+                    if (count > 0) DriveSync.requestSync()
                     if (count > 0) {
                         val review = runCatching { RideReview.from(db.samples(rideId)) }.getOrNull()
                         val done = FinishedRide(rideId, endMs - start, distanceKm, count, shifts, review)

@@ -11,9 +11,12 @@ import kotlin.math.sin
 /**
  * A fake ELM327 + 320d (N47) engine computer, so the whole app can be tried without a car.
  * Speaks the same text protocol as a real adapter, so it exercises the real parsing code.
+ * With [petrol] it is a VW Polo 1.2 TSI instead: lambda, fuel trims and ignition timing,
+ * no rail, EGR or DPF values.
  */
-class DemoTransport : ObdTransport {
-    override val name: String = "Demo car (simulated 320d)"
+class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
+    override val name: String = if (petrol) "Demo car (simulated Polo 1.2 TSI)" else "Demo car (simulated 320d)"
+    private val vin = if (petrol) "WVWZZZ6RZCDEMO001" else "WBA8K1100DEMO0000"
 
     private val out = LinkedBlockingQueue<ByteArray>()
     private val pending = StringBuilder()
@@ -32,7 +35,10 @@ class DemoTransport : ObdTransport {
     private val storedDtcs = listOf(0x04 to 0x01, 0x24 to 0x63) // P0401, P2463
     private val pendingDtcs = listOf(0x02 to 0x99)               // P0299
 
-    private val supported = setOf(
+    private val supported = if (petrol) setOf(
+        0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x15, 0x1C, 0x20,
+        0x33, 0x34, 0x3C, 0x40, 0x44, 0x46, 0x49, 0x4A,
+    ) else setOf(
         0x01, 0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x0F, 0x10, 0x11, 0x1C, 0x20,
         0x23, 0x2C, 0x33, 0x40, 0x46, 0x49, 0x4A, 0x5C, 0x5D, 0x5E, 0x60,
         0x61, 0x62, 0x6D, 0x70, 0x71, 0x7C, 0x80, 0xA2,
@@ -98,8 +104,18 @@ class DemoTransport : ObdTransport {
 
     private fun rpm(): Double {
         val s = max(speedKmh(), 0.0)
-        return max(800.0, s * gearRatio(s))
+        // The small petrol engine is geared shorter and revs higher.
+        return max(if (petrol) 700.0 else 800.0, s * gearRatio(s) * (if (petrol) 1.25 else 1.0))
     }
+
+    // ---- Petrol mixture: lambda 1 in closed loop, rich at full load, no fuel when coasting.
+    private fun fuelCut(p: Double) = p == 0.0 && rpm() > 1300
+    private fun lambdaTarget(p: Double) = if (p > 0.75) 0.88 else 1.0
+    private fun lambdaMeasured(p: Double) = if (fuelCut(p)) 1.99 else lambdaTarget(p) + 0.01 * sin(t() * 3)
+    private fun fuelSystem(p: Double) = if (coolant() < 40) 1 else if (fuelCut(p) || p > 0.75) 4 else 2
+
+    /** Two-byte lambda as in PIDs 0x24/0x34/0x44 (2/65536 per bit). */
+    private fun lambdaBytes(l: Double) = (l * 32768).roundToInt().coerceIn(0, 65535).let { intArrayOf(it shr 8, it and 0xFF) }
 
     /** Warms up to ~450 °C; minutes 3–6 of every 10 simulate a DPF regeneration (~600 °C). */
     private fun dpfTemp(p: Double): Double {
@@ -133,6 +149,7 @@ class DemoTransport : ObdTransport {
             "03" -> dtcResponse(0x43, if (codesCleared) emptyList() else storedDtcs)
             "07" -> dtcResponse(0x47, if (codesCleared) emptyList() else pendingDtcs)
             "0A" -> dtcResponse(0x4A, emptyList())
+            "09" -> if (cmd == "0902") vinResponse() else "NO DATA"
             "04" -> { codesCleared = true; "44" }
             else -> "NO DATA"
         }
@@ -143,7 +160,7 @@ class DemoTransport : ObdTransport {
         if (target !in bmwModules) return "NO DATA"
         val payload: List<Int> = when (cmd) {
             "3E00" -> listOf(0x7E, 0x00)
-            "22F190" -> listOf(0x62, 0xF1, 0x90) + "WBA8K1100DEMO0000".map { it.code }
+            "22F190" -> listOf(0x62, 0xF1, 0x90) + vin.map { it.code }
             "22F187" -> if (target == 0x60) listOf(0x7F, 0x22, 0x31) else listOf(0x62, 0xF1, 0x87) + "85%05d".format(target * 131).map { it.code }
             "22F18C" -> listOf(0x62, 0xF1, 0x8C, 0x00, 0x12, 0x34, target, 0x56)
             "22F189" -> listOf(0x62, 0xF1, 0x89) + "DEMO_1.0".map { it.code }
@@ -179,20 +196,32 @@ class DemoTransport : ObdTransport {
     private fun mode01(cmd: String): String {
         if (cmd.length < 4) return "?"
         val pid = cmd.substring(2, 4).toInt(16)
+        // Like a real car: only the PIDs in the supported list answer (bitmaps always do).
+        if (pid % 0x20 != 0 && pid !in supported) return "NO DATA"
         val p = pedal()
         val r = rpm()
         val load = (15 + p * 80).coerceIn(0.0, 100.0)
         val mapKpa = (100 + p * 120 * (r / 3000.0).coerceAtMost(1.0)).coerceAtMost(255.0)
         val data: IntArray = when (pid) {
             0x00, 0x20, 0x40, 0x60, 0x80, 0xA0 -> bitmap(pid)
-            0x01 -> intArrayOf(if (codesCleared) 0x00 else 0x82, 0x07, 0xE5, 0x00)
+            // Byte B bit 3: 1 = compression ignition (diesel), 0 = spark ignition (petrol).
+            0x01 -> intArrayOf(if (codesCleared) 0x00 else 0x82, if (petrol) 0x07 else 0x0F, 0xE5, 0x00)
+            0x03 -> intArrayOf(fuelSystem(p), 0)
+            0x06 -> intArrayOf((128 + 128 * 0.03 * sin(t() / 2)).roundToInt())
+            0x07 -> intArrayOf(131)
+            0x0E -> intArrayOf(((if (fuelCut(p)) 0.0 else 30 - 22 * p) + 64).times(2).roundToInt())
+            0x15 -> intArrayOf(((if (fuelCut(p)) 0.08 else 0.68 + 0.04 * sin(t())) * 200).roundToInt(), 0xFF)
+            0x34 -> lambdaBytes(lambdaMeasured(p)) + intArrayOf(0x80, 0x00)
+            0x3C -> ((min(400.0 + t() * 3, 450.0 + 300 * p) + 40) * 10).roundToInt().let { intArrayOf(it shr 8, it and 0xFF) }
+            0x44 -> lambdaBytes(lambdaTarget(p))
             0x04 -> intArrayOf((load * 255 / 100).roundToInt())
             0x05 -> intArrayOf((coolant() + 40).roundToInt())
             0x0B -> intArrayOf(mapKpa.roundToInt())
             0x0C -> (r * 4).roundToInt().let { intArrayOf(it shr 8, it and 0xFF) }
             0x0D -> intArrayOf(speedKmh().roundToInt().coerceIn(0, 255))
             0x0F -> intArrayOf((28 + 40 + 5 * p).roundToInt())
-            0x10 -> ((8 + r / 40 + p * 110) * 100).roundToInt().let { intArrayOf(it shr 8, it and 0xFF) }
+            0x10 -> (if (petrol) r / 120 * 1.2 * 1.184 * (0.2 + 1.2 * p) else 8 + r / 40 + p * 110)
+                .times(100).roundToInt().let { intArrayOf(it shr 8, it and 0xFF) }
             0x11 -> intArrayOf((p * 255).roundToInt())
             0x1C -> intArrayOf(0x06)
             0x23 -> ((300 + p * 1200) * 10).roundToInt().let { intArrayOf(it shr 8, it and 0xFF) } // kPa/10
@@ -238,6 +267,17 @@ class DemoTransport : ObdTransport {
             else -> return "NO DATA"
         }
         return hex(0x42, pid, 0x00, *data)
+    }
+
+    /** Mode 09 PID 02 as a CAN multi-frame answer: 49 02 01 + 17 VIN characters. */
+    private fun vinResponse(): String {
+        val bytes = listOf(0x49, 0x02, 0x01) + vin.map { it.code }
+        val sb = StringBuilder("%03X".format(bytes.size))
+        // Like a real ELM327: frame 0 carries 6 bytes, the following frames 7 each.
+        (listOf(bytes.take(6)) + bytes.drop(6).chunked(7)).forEachIndexed { i, c ->
+            sb.append("\r").append(i).append(':').append(hex(*c.toIntArray()))
+        }
+        return sb.toString()
     }
 
     /** Formats a CAN DTC answer, using multi-frame output when it doesn't fit in one frame. */

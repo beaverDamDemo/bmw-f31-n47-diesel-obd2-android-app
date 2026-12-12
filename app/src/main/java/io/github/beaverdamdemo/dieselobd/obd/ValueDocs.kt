@@ -14,24 +14,25 @@ data class ValueDoc(
  * Plain-language explanations for every value: shown when a value is tapped in the app and
  * written as a legend at the top of every CSV export.
  *
- * Note: all of these are standard (generic) OBD2 values. BMW's engine computer decides which
- * ones it answers and how exactly it calculates them, so treat them as "what the ECU reports".
+ * Note: all of these are standard (generic) OBD2 values. The car's engine computer (BMW, VW…)
+ * decides which ones it answers and how exactly it calculates them, so treat them as "what the ECU reports".
+ * Texts cover both diesel and petrol engines: a ride's CSV may come from either car.
  */
 object ValueDocs {
     /** Live-screen warm-up timer (not a recorded column). */
     const val WARMUP_KEY = "warmup"
 
     private val pidText: Map<String, String> = mapOf(
-        Pids.RPM.key to "Engine speed: how many times the crankshaft turns per minute. The N47 idles at roughly 750–850 rpm.",
+        Pids.RPM.key to "Engine speed: how many times the crankshaft turns per minute. The BMW N47 diesel idles at roughly 750–850 rpm; a small petrol engine like the VW 1.2 TSI idles around 650–750 rpm and revs to ~6000.",
         Pids.SPEED.key to "Vehicle speed as measured by the car (wheel speed sensors). The dashboard speedometer usually reads a few km/h higher than this.",
-        Pids.PEDAL.key to "Accelerator pedal position (sensor D) – how far your foot presses the pedal: 0 % = released, 100 % = floored. The car reports a raw sensor value (about 14.5 % released, 80 % floored); the app rescales it to pedal travel.",
+        Pids.PEDAL.key to "Accelerator pedal position (sensor D) – how far your foot presses the pedal: 0 % = released, 100 % = floored. The car reports a raw sensor value (on the BMW about 14.5 % released, 80 % floored); the app rescales it to pedal travel.",
         Pids.LOAD.key to "Calculated engine load: the engine computer's estimate of how hard the engine is working compared to the most it could do at this rpm. High at full throttle; low when cruising or coasting.",
         Pids.MAP.key to "Intake manifold absolute pressure – air pressure after the turbo and intercooler. Includes atmospheric pressure (~1 bar), so 1.0 = no boost. This PID cannot report above 2.55 bar.",
-        Pids.MAF.key to "Mass air flow: grams of air per second entering the engine, measured by the air mass sensor. Rises with rpm and boost.",
-        Pids.FUEL_RATE.key to "Engine fuel rate: how many litres of diesel the engine burns per hour right now, as calculated by the engine computer.",
-        Pids.RAIL.key to "Fuel rail pressure (above atmosphere) in the common-rail injection system – the pressure diesel is injected at. Low at idle (a few hundred bar), up to roughly 1800–2000 bar at full load.",
+        Pids.MAF.key to "Mass air flow: grams of air per second entering the engine, measured by the air mass sensor (or, on engines without one, calculated by the engine computer from manifold pressure). Rises with rpm and boost. On a petrol engine the app uses it to work out fuel use.",
+        Pids.FUEL_RATE.key to "Engine fuel rate: how many litres of fuel the engine burns per hour right now, as calculated by the engine computer. Many cars (including the BMW F31) don't report it.",
+        Pids.RAIL.key to "Fuel rail pressure (above atmosphere) – the pressure fuel is injected at. Diesel common rail: a few hundred bar at idle, up to roughly 1800–2000 bar at full load. Petrol direct injection (TSI): roughly 40–200 bar.",
         Pids.EGR_CMD.key to "Commanded EGR: how far the engine computer wants the exhaust gas recirculation valve open. EGR feeds some exhaust back into the intake to lower NOx emissions. 0 % = closed.",
-        Pids.THROTTLE.key to "Throttle position. On this diesel it is the intake throttle flap, not your pedal: it stays mostly open and closes for EGR control, DPF regeneration and when the engine stops.",
+        Pids.THROTTLE.key to "Throttle position. On a petrol engine this is the throttle valve that controls engine power (opened by the engine computer as you press the pedal; on a turbo petrol it is often fully open well before the pedal is floored, and boost does the rest). On a diesel it is an intake flap, not your pedal: it stays mostly open and closes for EGR control, DPF regeneration and when the engine stops.",
         Pids.COOLANT.key to "Engine coolant temperature. Normal operating temperature is around 85–105 °C. The app counts warm-up time until 87 °C.",
         Pids.IAT.key to "Intake air temperature measured at the engine's intake.",
         Pids.BARO.key to "Barometric (atmospheric) pressure measured by the engine computer. About 1.0 bar at sea level; lower at altitude. Used to compute Boost.",
@@ -42,8 +43,8 @@ object ValueDocs {
         Pids.TORQUE_DEMAND.key to "Torque the driver (pedal) is asking for, as a percentage of the reference torque.",
         Pids.TORQUE_REF.key to "Reference torque in Nm: the value that 100 % means in the torque percentages. Constant for a given engine.",
         Pids.ABS_LOAD.key to "Absolute load value: air mass per stroke relative to the engine's displacement. Can go above 100 % with boost.",
-        Pids.TIMING_ADV.key to "Ignition timing advance. Meant for petrol engines – on a diesel it is usually missing or not meaningful.",
-        Pids.LAMBDA_CMD.key to "Commanded air–fuel equivalence ratio (lambda). 1.0 = chemically exact mix. Diesels run lean (>1); many diesel ECUs do not report a useful value here.",
+        Pids.TIMING_ADV.key to "Ignition timing advance: when the spark plug fires, in crankshaft degrees before top dead centre (petrol engines). More advance = more efficient, up to the point where the engine would knock; the engine computer pulls timing back (lower number) under high load, with hot intake air or low-octane fuel. On a diesel it is usually missing or not meaningful.",
+        Pids.LAMBDA_CMD.key to "Commanded (target) air–fuel equivalence ratio, lambda. 1.0 = chemically exact mix. A petrol engine holds 1.0 almost all the time; at full load / high boost it asks for less than 1 (rich, e.g. 0.85) to cool the engine and turbo – that extra fuel costs consumption. Compare with Lambda (measured). Diesels run lean (>1); many diesel ECUs do not report a useful value here.",
         Pids.REL_THROTTLE.key to "Relative throttle position: throttle flap position relative to its learned closed position.",
         Pids.THROTTLE_B.key to "Absolute throttle position from a second throttle sensor (B).",
         Pids.PEDAL_E.key to "Accelerator pedal position from the second pedal sensor (E), rescaled like Pedal: 0 % = released, 100 % = floored. The two pedal sensors are compared for safety, so this should match Pedal.",
@@ -55,9 +56,9 @@ object ValueDocs {
         Pids.EGT.key to "Exhaust gas temperature (bank 1, sensor 1). Rises strongly under load and during DPF regeneration.",
         Pids.DPF_DP.key to "Diesel particulate filter differential pressure: pressure drop across the DPF. It grows as the filter fills with soot and drops after a regeneration. Compare at similar rpm/load.",
         Pids.DPF_TEMP.key to "Diesel particulate filter inlet temperature. Goes to roughly 550–650 °C during an active regeneration (the Live tab then shows a warning).",
-        Pids.CAT_TEMP.key to "Catalyst temperature (bank 1, sensor 1), usually calculated by the engine computer. The catalyst sits right before the DPF: above ~500 °C for half a minute or more usually means a DPF regeneration, and the Live tab shows a warning.",
+        Pids.CAT_TEMP.key to "Catalyst temperature (bank 1, sensor 1), usually calculated by the engine computer. Diesel: the catalyst sits right before the DPF, and above ~500 °C for half a minute or more usually means a DPF regeneration (the Live tab then shows a warning). Petrol: 400–800 °C is normal, so there is no warning.",
         Pids.ECU_VOLTAGE.key to "Supply voltage measured by the engine computer itself. About 12–12.8 V with the engine off, 13.5–14.8 V when running.",
-        Pids.FUEL_LEVEL.key to "Fuel tank level in percent. Many BMWs do not report this over standard OBD2.",
+        Pids.FUEL_LEVEL.key to "Fuel tank level in percent. Many cars (including BMWs) do not report this over standard OBD2.",
         Pids.RUN_TIME.key to "Seconds since the engine was started.",
         Pids.DIST_MIL.key to "Distance driven with the check engine light (MIL) on.",
         Pids.DIST_CLEARED.key to "Distance driven since fault codes were last cleared (or the battery was disconnected).",
@@ -74,6 +75,12 @@ object ValueDocs {
         Pids.VGT_ACT.key to "Actual vane position of the variable-geometry turbo. Should follow Turbo vanes target.",
         Pids.TURBO_RPM.key to "Turbocharger shaft speed.",
         Pids.EXH_PRESS.key to "Exhaust pressure (bank 1), absolute – the back-pressure before the turbo/DPF.",
+        Pids.FUEL_SYS.key to "Fuel system status (petrol): 1 = open loop, engine still cold; 2 = closed loop, the O2 sensor keeps lambda at 1 (normal driving); 4 = open loop because of high load (enrichment) or coasting with fuel cut; 8 = open loop because of a fault; 16 = closed loop but an O2 sensor has a fault.",
+        Pids.STFT.key to "Short-term fuel trim (bank 1, petrol): how much the engine computer is correcting the injected fuel right now to keep lambda at 1. Positive = adding fuel (engine runs lean), negative = removing fuel. Jumps around a few % in normal closed-loop driving.",
+        Pids.LTFT.key to "Long-term fuel trim (bank 1, petrol): the learned, lasting correction. Within about ±10 % is normal. Large positive values suggest an air leak or weak fuel delivery; large negative values a leaking injector or a sensor reading wrong.",
+        Pids.LAMBDA.key to "Measured air–fuel equivalence ratio (lambda) from the wide-band O2 sensor before the catalyst (sensor 1). 1.0 = exact mix; below 1 = rich (more fuel), above 1 = lean. Goes to its maximum (~2) when coasting with fuel cut. Compare with Lambda cmd (the target). AFR = lambda × 14.7.",
+        Pids.LAMBDA_V.key to "Measured lambda from the wide-band O2 sensor 1, from the older voltage-type PID 0x24. Same meaning as Lambda; a car normally answers only one of the two.",
+        Pids.O2_S2.key to "Voltage of the narrow-band O2 sensor after the catalyst (sensor 2). With a working catalyst it stays fairly steady around 0.6–0.8 V; if it swings as fast as the front sensor, the catalyst is not storing oxygen any more. Near 0 V when coasting with fuel cut.",
     )
 
     private val derived: Map<String, ValueDoc> = mapOf(
@@ -101,6 +108,21 @@ object ValueDocs {
             DerivedKeys.GEAR_SHIFT, "Gear shift", "",
             "Flag for a gear change in progress: 1 = shifting up, -1 = shifting down, 0 = no shift. Detected when RPM per km/h leaves one steady gear level and settles at a clearly different one (works for manual and automatic). Not detected below 10 km/h; a quick shift may flag only one row.",
             "Calculated by this app from RPM and Speed (no gear PID in standard OBD2)",
+        ),
+        DerivedKeys.AFR to ValueDoc(
+            DerivedKeys.AFR, "Air–fuel ratio", ":1",
+            "Measured air–fuel ratio: grams of air per gram of fuel. 14.7 = exact mix for petrol (lambda 1); lower = rich (full load enrichment, e.g. 12.5), higher = lean; very high when coasting with fuel cut. Pump fuel with ethanol (E5/E10) has an exact mix nearer 14.1–14.5, but the engine computer works in lambda, so 14.7 × lambda is the usual way to show it.",
+            "Calculated by this app: measured lambda (PID 0x34, or 0x24) × 14.7",
+        ),
+        DerivedKeys.FUEL_CALC to ValueDoc(
+            DerivedKeys.FUEL_CALC, "Fuel (calculated)", "L/h",
+            "Petrol fuel flow worked out from the air flow: fuel = air ÷ (14.7 × lambda), using the measured lambda (which already includes the fuel trims), else the target lambda, else 1. 0 while coasting with fuel cut. Accurate to a few % (fuel density and ethanol content vary). Only for petrol engines that don't report a fuel rate themselves.",
+            "Calculated by this app from PIDs 0x10 (MAF) and 0x34/0x24 (lambda) or 0x44 (target lambda)",
+        ),
+        DerivedKeys.FUEL_L100 to ValueDoc(
+            DerivedKeys.FUEL_L100, "Fuel now", "L/100 km",
+            "Fuel use right now in litres per 100 km: fuel flow ÷ speed. 0 when coasting with fuel cut; empty below 5 km/h, where it would head for infinity. Uses the car's own fuel rate if it reports one, otherwise the calculated petrol fuel flow. Not available on the BMW F31 (no fuel rate over standard OBD2).",
+            "Calculated by this app from fuel rate (PID 0x5E, or calculated) and Speed (PID 0x0D)",
         ),
         WARMUP_KEY to ValueDoc(
             WARMUP_KEY, "Warm-up", "min:s",

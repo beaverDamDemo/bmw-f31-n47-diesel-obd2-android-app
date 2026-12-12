@@ -140,6 +140,18 @@ object Pids {
     val WARMUPS = Pid("warmups", 0x30, "Warm-ups since cleared", "", 1, 0, PollRate.RARE) { it[0].toDouble() }
     val TIME_MIL = Pid("time_mil", 0x4D, "Time with MIL on", "min", 2, 0, PollRate.RARE) { (it[0] * 256 + it[1]).toDouble() }
     val TIME_CLEARED = Pid("time_cleared", 0x4E, "Time since codes cleared", "min", 2, 0, PollRate.RARE) { (it[0] * 256 + it[1]).toDouble() }
+    // ---- Petrol (spark ignition): mixture control. A diesel normally answers none of these.
+    /** 0x03 fuel system 1 status: 1 open loop (cold), 2 closed loop, 4 open loop (full load or fuel cut), 8 open loop (fault), 16 closed loop (sensor fault). */
+    val FUEL_SYS = Pid("fuel_sys", 0x03, "Fuel system", "", 1, 0, PollRate.MEDIUM) { it[0].toDouble() }
+    val STFT = Pid("stft", 0x06, "Short fuel trim", "%", 1, 1, PollRate.MEDIUM) { (it[0] - 128) * 100.0 / 128.0 }
+    val LTFT = Pid("ltft", 0x07, "Long fuel trim", "%", 1, 1, PollRate.SLOW) { (it[0] - 128) * 100.0 / 128.0 }
+    /** 0x34 wide-range O2 sensor 1 (current type): A-B = measured lambda. */
+    val LAMBDA = Pid("lambda", 0x34, "Lambda", "λ", 4, 3, PollRate.FAST) { (it[0] * 256 + it[1]) * 2.0 / 65536.0 }
+    /** 0x24 wide-range O2 sensor 1 (voltage type): A-B = measured lambda. Older cars report this instead of 0x34. */
+    val LAMBDA_V = Pid("lambda_v", 0x24, "Lambda (V)", "λ", 4, 3, PollRate.FAST) { (it[0] * 256 + it[1]) * 2.0 / 65536.0 }
+    /** 0x15 O2 sensor 2 (after the catalyst), narrow band: A = voltage. */
+    val O2_S2 = Pid("o2_s2", 0x15, "O2 after cat", "V", 2, 2, PollRate.MEDIUM) { it[0] / 200.0 }
+
     val ODOMETER = Pid("odometer", 0xA6, "Odometer", "km", 4, 0, PollRate.RARE) {
         ((it[0].toLong() shl 24) or (it[1].toLong() shl 16) or (it[2].toLong() shl 8) or it[3].toLong()) / 10.0
     }
@@ -154,6 +166,7 @@ object Pids {
         CAC_TEMP, EGT, DPF_DP, DPF_TEMP, CAT_TEMP, ECU_VOLTAGE, FUEL_LEVEL, RUN_TIME,
         DIST_MIL, DIST_CLEARED, WARMUPS, TIME_MIL, TIME_CLEARED, ODOMETER,
         RAIL_CMD, RAIL_ACT, FUEL_TEMP, INJ_QTY, BOOST_CMD, VGT_CMD, VGT_ACT, TURBO_RPM, EXH_PRESS,
+        FUEL_SYS, STFT, LTFT, LAMBDA, LAMBDA_V, O2_S2,
     ).sortedBy { ValueOrder.index(it.key) }
 
     fun byKey(key: String): Pid? = ALL.firstOrNull { it.key == key }
@@ -182,9 +195,15 @@ object DerivedKeys {
     const val RPM_PER_KMH = "rpm_per_kmh"
     /** Gear change in progress: 1 = upshift, -1 = downshift, 0 = none. See [GearShiftDetector]. */
     const val GEAR_SHIFT = "gear_shift"
+    /** Petrol: measured air-fuel ratio = measured lambda × [FuelCalc.STOICH_AFR]. */
+    const val AFR = "afr"
+    /** Petrol: fuel flow in L/h calculated from air flow and lambda (see [FuelCalc]). */
+    const val FUEL_CALC = "fuel_calc"
+    /** Fuel use right now in L/100 km, from the car's fuel rate (PID 0x5E) or else [FUEL_CALC]. */
+    const val FUEL_L100 = "fuel_l100"
 
     /** Values stored as whole numbers (flags); exported without decimals. */
-    val INTEGER_KEYS = setOf(GEAR_SHIFT)
+    val INTEGER_KEYS = setOf(GEAR_SHIFT, "fuel_sys")
 }
 
 /** Topic groups used to order and label values everywhere (Live, Data, ride charts, CSV, report). */
@@ -214,11 +233,12 @@ object ValueOrder {
             "throttle", "throttle_cmd", "rel_throttle", "throttle_b",
         ),
         ValueGroup.FUEL to listOf(
-            "rail", "rail_cmd", "rail_act", "inj_qty", "inj_timing", "fuel_rate", "fuel_temp", "fuel_level",
-            "lambda_cmd", "timing_adv",
+            "fuel_l100", "fuel_rate", "fuel_calc",
+            "rail", "rail_cmd", "rail_act", "inj_qty", "inj_timing", "fuel_temp", "fuel_level",
+            "lambda", "lambda_v", "lambda_cmd", "afr", "stft", "ltft", "fuel_sys", "timing_adv",
         ),
         ValueGroup.TEMPS to listOf("coolant", "oil", "ambient"),
-        ValueGroup.EXHAUST to listOf("egr_cmd", "egr_err", "egt", "exh_press", "dpf_temp", "dpf_dp", "cat_temp"),
+        ValueGroup.EXHAUST to listOf("egr_cmd", "egr_err", "egt", "exh_press", "dpf_temp", "dpf_dp", "cat_temp", "o2_s2"),
         ValueGroup.ELECTRICAL to listOf("voltage", "ecu_voltage"),
         ValueGroup.COUNTERS to listOf(
             "run_time", "odometer", "dist_cleared", "time_cleared", "warmups", "dist_mil", "time_mil", "torque_ref",
