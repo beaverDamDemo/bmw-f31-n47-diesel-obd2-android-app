@@ -1063,6 +1063,8 @@ object ObdManager {
                     if (count > 0) DriveSync.requestSync()
                     if (count > 0) runCatching { ClimbLog.detect(db, rideId) }
                         .onFailure { DebugLog.event("Climb detection failed: ${it.message}") }
+                    if (count > 0) runCatching { ClimbLog.updateEfficiency(db, rideId) }
+                        .onFailure { DebugLog.event("Efficiency map update failed: ${it.message}") }
                     if (count > 0) {
                         val review = runCatching { RideReview.from(db.samples(rideId)) }.getOrNull()
                         val done = FinishedRide(rideId, endMs - start, distanceKm, count, shifts, review)

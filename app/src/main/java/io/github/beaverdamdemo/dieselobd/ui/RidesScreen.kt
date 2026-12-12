@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,28 +45,46 @@ fun formatDuration(ms: Long): String {
 
 private val dateFmt = SimpleDateFormat("EEE d.M.yyyy  HH:mm", Locale.getDefault())
 
+/** The parts of the Rides tab. */
+enum class RidesSection(val label: String) { RIDES("Rides"), CLIMBS("Climbs"), EFFICIENCY("Efficiency") }
+
 /**
- * Rides tab: the list of rides, or the climb log, or one hill's comparison. The state lives in
- * the caller so Back from a ride opened here returns to the same place.
+ * Rides tab: the list of rides, the climb log (or one hill's comparison) or the efficiency map.
+ * The state lives in the caller so Back from a ride opened here returns to the same place.
  */
 @Composable
 fun RidesScreen(
     onOpen: (Long) -> Unit,
-    showClimbs: Boolean,
-    onShowClimbs: (Boolean) -> Unit,
+    section: RidesSection,
+    onSection: (RidesSection) -> Unit,
     openHill: Long?,
     onOpenHill: (Long?) -> Unit,
 ) {
-    if (showClimbs && openHill != null) {
+    if (section == RidesSection.CLIMBS && openHill != null) {
         HillCompareScreen(openHill, onBack = { onOpenHill(null) }, onOpenRide = onOpen)
         return
     }
+    // The sections can be swiped as well as tapped; past the last one the swipe moves to the next tab.
+    val pager = rememberPagerState(initialPage = section.ordinal, pageCount = { RidesSection.entries.size })
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pager.currentPage) { onSection(RidesSection.entries[pager.currentPage]) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !showClimbs, onClick = { onShowClimbs(false) }, label = { Text("Rides") })
-            FilterChip(selected = showClimbs, onClick = { onShowClimbs(true) }, label = { Text("Climbs") })
+            for (s in RidesSection.entries) {
+                FilterChip(
+                    selected = pager.currentPage == s.ordinal,
+                    onClick = { scope.launch { pager.animateScrollToPage(s.ordinal) } },
+                    label = { Text(s.label) },
+                )
+            }
         }
-        if (showClimbs) ClimbsList(onOpenRide = onOpen, onOpenHill = { onOpenHill(it) }) else RideList(onOpen)
+        HorizontalPager(pager, Modifier.fillMaxSize(), key = { RidesSection.entries[it].name }) { page ->
+            when (RidesSection.entries[page]) {
+                RidesSection.RIDES -> RideList(onOpen)
+                RidesSection.CLIMBS -> ClimbsList(onOpenRide = onOpen, onOpenHill = { onOpenHill(it) })
+                RidesSection.EFFICIENCY -> EfficiencyScreen()
+            }
+        }
     }
 }
 

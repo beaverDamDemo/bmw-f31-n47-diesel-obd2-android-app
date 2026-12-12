@@ -38,7 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +59,7 @@ import io.github.beaverdamdemo.dieselobd.ui.RideDetailScreen
 import io.github.beaverdamdemo.dieselobd.ui.RideSavedDialog
 import io.github.beaverdamdemo.dieselobd.service.RideNotifier
 import io.github.beaverdamdemo.dieselobd.ui.RidesScreen
+import io.github.beaverdamdemo.dieselobd.ui.RidesSection
 import io.github.beaverdamdemo.dieselobd.ui.UpdateDialogs
 import io.github.beaverdamdemo.dieselobd.update.Updater
 
@@ -166,10 +171,16 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 @Composable
 private fun AppRoot() {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // The tabs can be swiped as well as tapped: the content is a pager, the bottom bar follows it.
+    val pager = rememberPagerState(pageCount = { Tab.entries.size })
+    val tab = pager.currentPage
+    val scope = rememberCoroutineScope()
+    fun goTo(t: Int, animate: Boolean = true) {
+        scope.launch { if (animate) pager.animateScrollToPage(t) else pager.scrollToPage(t) }
+    }
     var openRide by rememberSaveable { mutableStateOf<Long?>(null) }
-    // Rides tab: climb log shown instead of the ride list, and the hill being compared.
-    var showClimbs by rememberSaveable { mutableStateOf(false) }
+    // Rides tab: which section (rides / climbs / efficiency), and the hill being compared.
+    var ridesSection by rememberSaveable { mutableStateOf(RidesSection.RIDES) }
     var openHill by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val snackbar = remember { SnackbarHostState() }
@@ -180,7 +191,7 @@ private fun AppRoot() {
     LaunchedEffect(Unit) { Updater.check() }
     UpdateDialogs(snackbar)
     CrashNoticeDialog()
-    RideSavedDialog(onOpenRide = { id -> tab = Tab.RIDES.ordinal; openRide = id })
+    RideSavedDialog(onOpenRide = { id -> goTo(Tab.RIDES.ordinal, animate = false); openRide = id })
 
     Scaffold(
         snackbarHost = {
@@ -201,7 +212,7 @@ private fun AppRoot() {
                     Tab.entries.forEachIndexed { i, t ->
                         NavigationBarItem(
                             selected = tab == i,
-                            onClick = { tab = i; openRide = null },
+                            onClick = { goTo(i); openRide = null },
                             icon = { Icon(t.icon, contentDescription = null) },
                             label = { Text(t.label, fontSize = 11.sp) },
                             colors = NavigationBarItemDefaults.colors(
@@ -217,15 +228,23 @@ private fun AppRoot() {
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (Tab.entries[tab]) {
+        // No swiping while a ride or a hill comparison is open: a sideways finger movement there
+        // should not throw you out of it. The Live tab swipes through its own pages first.
+        val inDetail = openRide != null || (ridesSection == RidesSection.CLIMBS && openHill != null)
+        HorizontalPager(
+            pager,
+            Modifier.fillMaxSize().padding(padding),
+            userScrollEnabled = !(tab == Tab.RIDES.ordinal && inDetail),
+            key = { Tab.entries[it].name },
+        ) { page ->
+            when (Tab.entries[page]) {
                 Tab.LIVE -> LiveScreen()
                 Tab.DATA -> DataScreen()
                 Tab.RIDES -> {
                     val id = openRide
                     if (id == null) RidesScreen(
                         onOpen = { openRide = it },
-                        showClimbs = showClimbs, onShowClimbs = { showClimbs = it },
+                        section = ridesSection, onSection = { ridesSection = it },
                         openHill = openHill, onOpenHill = { openHill = it },
                     )
                     else RideDetailScreen(rideId = id, onBack = { openRide = null })

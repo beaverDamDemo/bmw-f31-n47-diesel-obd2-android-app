@@ -214,35 +214,39 @@ fun HillCompareScreen(hillId: Long, onBack: () -> Unit, onOpenRide: (Long) -> Un
         )
     }
 
-    if (editingMass) {
-        var text by remember { mutableStateOf(massKg.toString()) }
-        val kg = text.trim().toIntOrNull()?.takeIf { it in 500..4000 }
-        AlertDialog(
-            onDismissRequest = { editingMass = false },
-            title = { Text("Car + driver weight") },
-            text = {
-                Column {
-                    Text(
-                        "Used to correct fuel for different speeds at the bottom and top of the hill. " +
-                            "A 2012 Polo 1.2 TSI weighs about 1100 kg empty; add driver, passengers and luggage.",
-                        fontSize = 13.sp,
-                    )
-                    OutlinedTextField(
-                        value = text, onValueChange = { text = it }, singleLine = true, suffix = { Text("kg") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = kg == null, modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = kg != null, onClick = {
-                    kg?.let { ObdManager.setCarMassKg(it) }
-                    editingMass = false
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { editingMass = false }) { Text("Cancel") } },
-        )
-    }
+    if (editingMass) CarMassDialog(massKg) { editingMass = false }
+}
+
+/** Edits the car + driver weight used by the climb comparison and the efficiency map. */
+@Composable
+fun CarMassDialog(massKg: Int, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(massKg.toString()) }
+    val kg = text.trim().toIntOrNull()?.takeIf { it in 500..4000 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Car + driver weight") },
+        text = {
+            Column {
+                Text(
+                    "Used to work out the energy needed to climb and speed up (climb comparison, efficiency map). " +
+                        "A 2012 Polo 1.2 TSI weighs about 1100 kg empty; add driver, passengers and luggage.",
+                    fontSize = 13.sp,
+                )
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true, suffix = { Text("kg") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = kg == null, modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = kg != null, onClick = {
+                kg?.let { ObdManager.setCarMassKg(it) }
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

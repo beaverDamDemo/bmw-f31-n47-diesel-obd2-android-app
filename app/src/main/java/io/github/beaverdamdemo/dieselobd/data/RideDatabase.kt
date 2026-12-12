@@ -83,7 +83,63 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         db.rawQuery("PRAGMA table_info(rides)", null).use { c ->
             val cols = buildSet { while (c.moveToNext()) add(c.getString(1)) }
             if ("climbs_v" !in cols) db.execSQL("ALTER TABLE rides ADD COLUMN climbs_v INTEGER NOT NULL DEFAULT 0")
+            if ("eff_v" !in cols) db.execSQL("ALTER TABLE rides ADD COLUMN eff_v INTEGER NOT NULL DEFAULT 0")
         }
+        // v10: efficiency map sums per ride and RPM × load cell (see EfficiencyMap).
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS eff_cells (
+                ride_id INTEGER NOT NULL,
+                cell INTEGER NOT NULL,
+                ${(0 until EfficiencyMap.FIELDS).joinToString(", ") { "f$it REAL NOT NULL" }}
+            )"""
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_eff_ride ON eff_cells(ride_id)")
+    }
+
+    // ------------------------------------------------------------------ efficiency map
+
+    fun ridesNeedingEfficiency(version: Int): List<Long> = readableDatabase.rawQuery(
+        "SELECT id FROM rides WHERE end_ms IS NOT NULL AND eff_v < ? ORDER BY start_ms",
+        arrayOf(version.toString()),
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+
+    /** Replaces the efficiency sums of a ride (only cells with data are stored). */
+    fun saveEfficiency(rideId: Long, map: EfficiencyMap, version: Int) {
+        val sums = map.sums()
+        val f = EfficiencyMap.FIELDS
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("eff_cells", "ride_id = ?", arrayOf(rideId.toString()))
+            for (cell in 0 until EfficiencyMap.CELLS) {
+                if (sums[cell * f] <= 0) continue
+                db.insert("eff_cells", null, ContentValues().apply {
+                    put("ride_id", rideId)
+                    put("cell", cell)
+                    for (k in 0 until f) put("f$k", sums[cell * f + k])
+                })
+            }
+            db.execSQL("UPDATE rides SET eff_v = ? WHERE id = ?", arrayOf<Any>(version, rideId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** The efficiency map over all rides together. */
+    fun efficiencyTotal(): EfficiencyMap {
+        val f = EfficiencyMap.FIELDS
+        val sums = DoubleArray(EfficiencyMap.CELLS * f)
+        readableDatabase.rawQuery(
+            "SELECT cell, ${(0 until f).joinToString { "SUM(f$it)" }} FROM eff_cells GROUP BY cell", null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val cell = c.getInt(0)
+                if (cell !in 0 until EfficiencyMap.CELLS) continue
+                for (k in 0 until f) sums[cell * f + k] = c.getDouble(1 + k)
+            }
+        }
+        return EfficiencyMap.fromSums(sums)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -325,6 +381,7 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
 
     fun deleteRide(id: Long) {
         writableDatabase.delete("climbs", "ride_id = ?", arrayOf(id.toString()))
+        writableDatabase.delete("eff_cells", "ride_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("samples", "ride_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("rides", "id = ?", arrayOf(id.toString()))
     }
@@ -363,6 +420,6 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
 
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 9 // 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
+        const val VERSION = 10 // 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
     }
 }
