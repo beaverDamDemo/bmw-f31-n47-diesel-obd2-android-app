@@ -55,7 +55,17 @@ The app automatically finds **long enough uphill sections** during a ride, saves
    - Correct fuel for momentum: entering fast and leaving slow is "free" energy (½·m·(v_in² − v_out²)), so attempts with different entry/exit speeds can be compared fairly.
    - Mark attempts with stops (traffic) and leave them out of the comparison.
    - **Fixed hill profile from offline map elevation** (not done yet: needs downloading and reading elevation map files on the phone, a separate piece of work) (decided 2026-12-12: offline data, not an online service, so routes never leave the phone). Once per hill, look up the ground height along the climb from an elevation dataset (e.g. Copernicus DEM / EU-DEM, ~25–30 m grid, ±5–10 m) downloaded once for the area (a few hundred MB per country; let the user pick the area). Every attempt on that hill is then measured against the same height gain, length and grade, so only the driving differs. The barometer stays the source for *finding* climbs: map elevation is ground height, not road height, and can be 10–50 m off on bridges, in tunnels and in cuttings. If the map profile and the barometer disagree a lot over a stretch, trust the barometer there.
-4. **Efficiency map** (later, optional): from speed, grade and acceleration estimate the power at the wheels (needs the Polo's mass, CdA ≈ 0.65 m², rolling resistance ≈ 0.012); divide by fuel power → efficiency per RPM × load cell. Shows where the 1.2 TSI is most efficient over all driving, not only climbs.
+4. **Efficiency map** (later, optional; build once there are a few weeks of Polo driving logged). Shows where the engine turns fuel into motion most efficiently, from all driving, not only climbs – like the efficiency maps carmakers measure on a test bench, but from my own drives.
+   - **Fuel in** (twice a second): calculated fuel flow × 32 MJ/L (e.g. 5 L/h ≈ 44 kW of fuel energy).
+   - **Work out at the wheels**, estimated from physics:
+     - climbing: mass × g × speed × grade (grade from the barometer)
+     - accelerating: mass × acceleration × speed
+     - air resistance: ½ × air density × CdA × speed³ (Polo CdA ≈ 0.65 m²)
+     - rolling resistance: ≈ 0.012 × mass × g × speed
+   - **Efficiency = wheel power ÷ fuel power.** Petrol engine: typically 15–30 % under load, much lower at light load, 0 % at idle.
+   - **Display:** the existing RPM × load heat map, each cell coloured by average efficiency instead of time spent; cells with too little data stay grey. Expected for the 1.2 TSI: best around 1800–3000 rpm at high load; worse at low load (throttle losses), very high RPM (friction) and full boost (enrichment).
+   - **Use:** answers "5th almost full vs 6th full" for any situation: look up both RPM/load points and compare the cells.
+   - **Limits:** single moments are noisy (GPS, barometer, fuel figure, acceleration), so only averages over many minutes per cell count. Absolute % depends on the guessed mass, CdA and rolling resistance (24 % could be 21–27 %), but which cells are better should hold. Polo only (needs fuel data). Only moments on the pedal count; braking and coasting (fuel cut) are skipped.
 
 **How to drive the experiment:** same hill, warm engine, same entry speed, change one thing per attempt (e.g. 4th at 3000 rpm / 5th at 2000 rpm with lots of pedal / 6th at 1500 rpm floored). The calculated fuel may be a few % off in absolute terms, but the same way every time, so comparisons hold.
 
