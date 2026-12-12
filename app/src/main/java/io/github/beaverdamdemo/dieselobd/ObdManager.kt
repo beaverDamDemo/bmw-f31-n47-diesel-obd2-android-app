@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.beaverdamdemo.dieselobd.data.ClimbLog
+import io.github.beaverdamdemo.dieselobd.data.HillComparison
 import io.github.beaverdamdemo.dieselobd.data.RideDatabase
 import io.github.beaverdamdemo.dieselobd.data.RideReview
 import io.github.beaverdamdemo.dieselobd.data.RpmLoadGrid
@@ -155,6 +156,7 @@ object ObdManager {
     private const val PREF_LAST_DEVICE_NAME = "last_device_name"
     private const val PREF_AUTO_CONNECT = "auto_connect"
     private const val PREF_AUTO_STOP_MIN = "auto_stop_min"
+    private const val PREF_CAR_MASS_KG = "car_mass_kg"
 
     /** Recording starts after this speed is held for [AUTO_START_HOLD_MS]. */
     private const val AUTO_START_KMH = 5.0
@@ -289,6 +291,7 @@ object ObdManager {
         scope.launch(Dispatchers.IO) { runCatching { db.repairUnfinishedRides() } }
         _autoConnect.value = prefs().getBoolean(PREF_AUTO_CONNECT, true)
         _autoStopMinutes.value = prefs().getInt(PREF_AUTO_STOP_MIN, 3)
+        _carMassKg.value = prefs().getInt(PREF_CAR_MASS_KG, HillComparison.DEFAULT_MASS_KG.toInt())
         scope.launch(Dispatchers.Main) {
             while (true) {
                 delay(1000)
@@ -315,6 +318,15 @@ object ObdManager {
         prefs().edit().putString(PREF_LAST_DEVICE, address).putString(PREF_LAST_DEVICE_NAME, name).apply()
     }
 
+
+    private val _carMassKg = MutableStateFlow(HillComparison.DEFAULT_MASS_KG.toInt())
+    /** Car + driver weight for the climb comparison's speed/height correction. */
+    val carMassKg: StateFlow<Int> = _carMassKg.asStateFlow()
+
+    fun setCarMassKg(kg: Int) {
+        prefs().edit().putInt(PREF_CAR_MASS_KG, kg).apply()
+        _carMassKg.value = kg
+    }
 
     fun setAutoStopMinutes(min: Int) {
         prefs().edit().putInt(PREF_AUTO_STOP_MIN, min).apply()

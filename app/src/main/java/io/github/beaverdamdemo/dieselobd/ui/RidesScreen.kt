@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,16 +41,28 @@ fun formatDuration(ms: Long): String {
 
 private val dateFmt = SimpleDateFormat("EEE d.M.yyyy  HH:mm", Locale.getDefault())
 
-/** Rides tab: the list of rides, or the climb log. */
+/**
+ * Rides tab: the list of rides, or the climb log, or one hill's comparison. The state lives in
+ * the caller so Back from a ride opened here returns to the same place.
+ */
 @Composable
-fun RidesScreen(onOpen: (Long) -> Unit) {
-    var showClimbs by rememberSaveable { mutableStateOf(false) }
+fun RidesScreen(
+    onOpen: (Long) -> Unit,
+    showClimbs: Boolean,
+    onShowClimbs: (Boolean) -> Unit,
+    openHill: Long?,
+    onOpenHill: (Long?) -> Unit,
+) {
+    if (showClimbs && openHill != null) {
+        HillCompareScreen(openHill, onBack = { onOpenHill(null) }, onOpenRide = onOpen)
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !showClimbs, onClick = { showClimbs = false }, label = { Text("Rides") })
-            FilterChip(selected = showClimbs, onClick = { showClimbs = true }, label = { Text("Climbs") })
+            FilterChip(selected = !showClimbs, onClick = { onShowClimbs(false) }, label = { Text("Rides") })
+            FilterChip(selected = showClimbs, onClick = { onShowClimbs(true) }, label = { Text("Climbs") })
         }
-        if (showClimbs) ClimbsList(onOpenRide = onOpen) else RideList(onOpen)
+        if (showClimbs) ClimbsList(onOpenRide = onOpen, onOpenHill = { onOpenHill(it) }) else RideList(onOpen)
     }
 }
 

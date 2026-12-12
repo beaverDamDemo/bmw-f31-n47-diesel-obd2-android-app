@@ -10,17 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,9 +26,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.beaverdamdemo.dieselobd.ObdManager
 import io.github.beaverdamdemo.dieselobd.data.ClimbLog
 import io.github.beaverdamdemo.dieselobd.data.ClimbStats
+import io.github.beaverdamdemo.dieselobd.data.HillComparison
 import io.github.beaverdamdemo.dieselobd.data.StoredClimb
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,18 +60,17 @@ fun climbStyle(c: ClimbStats): String = buildList {
 
 /**
  * The climb log: every climb found in the rides, grouped by hill, newest hill activity first.
- * Within a hill the attempt with the least fuel (or, without fuel data, the quickest) is marked.
+ * Within a hill the best attempt (least adjusted fuel, or quickest without fuel data) is marked;
+ * tapping the hill opens [HillCompareScreen].
  */
 @Composable
-fun ClimbsList(onOpenRide: (Long) -> Unit) {
+fun ClimbsList(onOpenRide: (Long) -> Unit, onOpenHill: (Long) -> Unit) {
     val version by ObdManager.ridesVersion.collectAsStateWithLifecycle()
     var climbs by remember { mutableStateOf<List<StoredClimb>?>(null) }
     var names by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
-    var reload by remember { mutableIntStateOf(0) }
-    var renaming by remember { mutableStateOf<Pair<Long, String>?>(null) }
-    val scope = rememberCoroutineScope()
+    val massKg by ObdManager.carMassKg.collectAsStateWithLifecycle()
 
-    LaunchedEffect(version, reload) {
+    LaunchedEffect(version) {
         withContext(Dispatchers.IO) {
             // Rides recorded before the climb log existed are analysed the first time.
             ClimbLog.ensureAll(ObdManager.db, skipRideId = ObdManager.recording.value?.rideId)
@@ -110,9 +104,9 @@ fun ClimbsList(onOpenRide: (Long) -> Unit) {
                         val c = attempts.first().stats
                         Column(
                             Modifier.fillMaxWidth().padding(top = 8.dp)
-                                .then(if (hillId != null) Modifier.clickable { renaming = hillId to name } else Modifier)
+                                .then(if (hillId != null) Modifier.clickable { onOpenHill(hillId) } else Modifier)
                         ) {
-                            Text(if (hillId != null) "$name  ✎" else name, fontWeight = FontWeight.Bold, color = AppColors.Accent)
+                            Text(if (hillId != null) "$name  ›  compare" else name, fontWeight = FontWeight.Bold, color = AppColors.Accent)
                             Text(
                                 (if (hillId != null) climbShape(c) + "  •  " else "") +
                                     "${attempts.size} attempt${if (attempts.size == 1) "" else "s"}",
@@ -120,35 +114,15 @@ fun ClimbsList(onOpenRide: (Long) -> Unit) {
                             )
                         }
                     }
-                    val best = if (attempts.size < 2) null else
-                        attempts.filter { it.stats.fuelMl != null }.minByOrNull { it.stats.fuelMl!! }
-                            ?: attempts.minByOrNull { it.stats.durationS }
+                    // Same ranking as the compare screen (adjusted fuel, attempts with stops left out).
+                    val best = if (hillId == null || attempts.size < 2) null
+                    else HillComparison(attempts, massKg.toDouble()).best?.climb
                     items(attempts, key = { "climb-${it.id}" }) { a ->
                         ClimbCard(a, isBest = a == best, showShape = hillId == null) { onOpenRide(a.rideId) }
                     }
                 }
             }
         }
-    }
-
-    renaming?.let { (id, current) ->
-        var text by remember(id) { mutableStateOf(current) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            title = { Text("Name this hill") },
-            text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val newName = text.trim()
-                    renaming = null
-                    if (newName.isNotEmpty()) scope.launch {
-                        withContext(Dispatchers.IO) { ObdManager.db.renameHill(id, newName) }
-                        reload++
-                    }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
-        )
     }
 }
 

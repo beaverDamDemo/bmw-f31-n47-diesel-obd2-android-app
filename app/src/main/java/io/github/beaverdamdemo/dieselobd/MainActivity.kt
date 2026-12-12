@@ -168,6 +168,9 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 private fun AppRoot() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var openRide by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Rides tab: climb log shown instead of the ride list, and the hill being compared.
+    var showClimbs by rememberSaveable { mutableStateOf(false) }
+    var openHill by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val snackbar = remember { SnackbarHostState() }
 
@@ -220,7 +223,11 @@ private fun AppRoot() {
                 Tab.DATA -> DataScreen()
                 Tab.RIDES -> {
                     val id = openRide
-                    if (id == null) RidesScreen(onOpen = { openRide = it })
+                    if (id == null) RidesScreen(
+                        onOpen = { openRide = it },
+                        showClimbs = showClimbs, onShowClimbs = { showClimbs = it },
+                        openHill = openHill, onOpenHill = { openHill = it },
+                    )
                     else RideDetailScreen(rideId = id, onBack = { openRide = null })
                 }
                 Tab.DIAG -> DiagnosticsScreen()
