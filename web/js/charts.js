@@ -21,13 +21,13 @@ const RideCharts = (() => {
     { id: "boost_abs", title: "Boost (absolute)", keys: ["boost_act", "boost_cmd"] },
     { id: "vgt", title: "Turbo vanes", keys: ["vgt_act", "vgt_cmd"] },
     { id: "rail", title: "Rail pressure", keys: ["rail_act", "rail_cmd", "rail"] },
-    { id: "fuel", title: "Fuel rate", keys: ["fuel_rate"], on: true },
+    { id: "fuel", title: "Fuel rate", keys: ["fuel_rate", "fuel_calc"], on: true },
     { id: "temps", title: "Coolant & oil", keys: ["coolant", "oil"], on: true },
     { id: "air_temps", title: "Air temperatures", keys: ["iat", "cac_temp", "ambient"] },
     { id: "egt", title: "Exhaust temperatures", keys: ["egt", "dpf_temp", "cat_temp"] },
     { id: "egr", title: "EGR", keys: ["egr_cmd"] },
     { id: "volt", title: "Voltage", keys: ["voltage", "ecu_voltage"] },
-    { id: "alt", title: "Altitude", keys: ["alt_m"] },
+    { id: "alt", title: "Altitude", keys: ["phone_alt", "alt_m"] },
   ];
 
   function decimals(v) {
@@ -38,13 +38,35 @@ const RideCharts = (() => {
     if (v == null) return "—";
     return Number.isInteger(v) ? String(v) : v.toFixed(decimals(v));
   }
+  /**
+   * Values read only every few seconds (coolant, oil, intake air…) have empty cells in between;
+   * fill those from the last value so the line is drawn, but leave real gaps (> MAX_BRIDGE_S).
+   */
+  const MAX_BRIDGE_S = 8;
+  function bridge(t, vals) {
+    let lastI = -1, gaps = false;
+    for (let i = 0; i < vals.length && !gaps; i++) if (vals[i] == null && i > 0 && vals[i - 1] != null) gaps = true;
+    if (!gaps) return vals;
+    const out = vals.slice();
+    for (let i = 0; i < out.length; i++) {
+      if (vals[i] != null) { lastI = i; continue; }
+      if (lastI < 0 || t[i] - t[lastI] > MAX_BRIDGE_S) continue;
+      // Only inside a run: the next value must come soon too.
+      let j = i + 1;
+      while (j < vals.length && vals[j] == null && t[j] - t[lastI] <= MAX_BRIDGE_S) j++;
+      if (j < vals.length && vals[j] != null && t[j] - t[lastI] <= MAX_BRIDGE_S) out[i] = vals[lastI];
+    }
+    return out;
+  }
+
   /** Secondary readings of the same quantity get a dash so they read apart even when they overlap. */
   const DASHED = new Set(["gps_speed_kmh"]);
 
   /** Panels that have data in this ride, each with its keys filtered to the ones present. */
   function panelsFor(ride) {
     const present = new Set(ride.valueKeys);
-    const used = new Set();
+    // Gear changes are drawn as ▲▼ on the RPM chart, not as a chart of their own.
+    const used = new Set(["gear_shift"]);
     const out = [];
     for (const p of PANELS) {
       const keys = p.keys.filter((k) => present.has(k));
@@ -73,8 +95,18 @@ const RideCharts = (() => {
       this.handlers = handlers;
       this.charts = [];
       this.syncing = false;
+      this.marks = { bands: [], ticks: [] };
       this.ro = new ResizeObserver(() => this.resize());
       this.ro.observe(el);
+    }
+
+    /**
+     * Things drawn on the charts: bands = [{t0, t1, color}] on every chart (climbs, DPF
+     * regenerations), ticks = [{t, dir}] gear changes on the RPM chart (▲ up, ▼ down).
+     */
+    setMarks(marks) {
+      this.marks = marks;
+      for (const { u } of this.charts) u.redraw(false);
     }
 
     destroy() {
@@ -103,7 +135,7 @@ const RideCharts = (() => {
     }
 
     data(ride, p) {
-      return [ride.t, ...p.keys.map((k) => ride.cols[k])];
+      return [ride.t, ...p.keys.map((k) => bridge(ride.t, ride.cols[k]))];
     }
 
     options(ride, p, width, unit) {
@@ -137,10 +169,42 @@ const RideCharts = (() => {
           })),
         ],
         hooks: {
+          drawClear: [(u) => self.drawBands(u)],
+          draw: [(u) => { if (p.id === "rpm") self.drawTicks(u); }],
           setCursor: [(u) => { if (!self.syncing) self.handlers.onCursor(u.cursor.idx ?? null); }],
           setScale: [(u, key) => { if (key === "x") self.scaleChanged(u); }],
         },
       };
+    }
+
+    drawBands(u) {
+      const { ctx, bbox } = u;
+      ctx.save();
+      for (const b of this.marks.bands) {
+        const x0 = Math.max(u.valToPos(b.t0, "x", true), bbox.left);
+        const x1 = Math.min(u.valToPos(b.t1, "x", true), bbox.left + bbox.width);
+        if (x1 <= x0) continue;
+        ctx.fillStyle = b.color;
+        ctx.fillRect(x0, bbox.top, x1 - x0, bbox.height);
+      }
+      ctx.restore();
+    }
+
+    drawTicks(u) {
+      const { ctx, bbox } = u;
+      const s = devicePixelRatio, size = 5 * s;
+      ctx.save();
+      for (const k of this.marks.ticks) {
+        const x = u.valToPos(k.t, "x", true);
+        if (x < bbox.left || x > bbox.left + bbox.width) continue;
+        const y = bbox.top + size + 2 * s;
+        ctx.fillStyle = k.dir > 0 ? "#00a888" : "#e76624";
+        ctx.beginPath();
+        if (k.dir > 0) { ctx.moveTo(x, y - size); ctx.lineTo(x - size, y + size * 0.6); ctx.lineTo(x + size, y + size * 0.6); }
+        else { ctx.moveTo(x, y + size); ctx.lineTo(x - size, y - size * 0.6); ctx.lineTo(x + size, y - size * 0.6); }
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     /** One chart zoomed (drag) or reset (double-click): apply the same range to all others. */

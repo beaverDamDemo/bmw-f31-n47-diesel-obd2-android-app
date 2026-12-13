@@ -7,55 +7,129 @@
     colorBy: $("color-by"), rampMin: $("ramp-min"), rampMax: $("ramp-max"), rampBar: $("ramp-bar"),
     noGps: $("no-gps"), readout: $("readout"), readoutTime: $("readout-time"), readoutHint: $("readout-hint"),
     rangeLabel: $("range-label"), rangeReset: $("range-reset"), stats: $("stats"), chips: $("chips"),
-    charts: $("charts"),
+    charts: $("charts"), rangeSave: $("range-save"),
   };
   const fmt = RideCharts.fmt;
 
   let ride = null, panels = [], range = null; // range = [i0, i1] or null for the whole ride
   let mapView = null, chartStack = null, heatView = null;
 
+  // ---------- views ----------
+
+  const views = { start: el.start, viewer: el.viewer, logbook: $("logbook"), compare: $("compare") };
+  let view = "start", compareReturn = "viewer";
+  /** Rides of the logbook: [{name, summary, load: async () => text}]. */
+  let library = [];
+
+  function showView(name) {
+    view = name;
+    for (const [k, v] of Object.entries(views)) v.hidden = k !== name;
+    el.another.hidden = name === "start";
+    $("back-logbook").hidden = !(library.length > 1 && (name === "viewer" || name === "compare"));
+    if (name === "logbook") document.title = "Logbook – DieselScope";
+    window.scrollTo(0, 0);
+  }
+
   // ---------- loading ----------
 
   function showError(msg) {
     el.error.textContent = msg;
     el.error.hidden = false;
+    if (view !== "start") showView("start");
+  }
+
+  function progress(msg) {
+    const p = $("progress");
+    p.textContent = msg || "";
+    p.hidden = !msg;
+    if (msg && view === "logbook") $("lb-title").textContent = msg; // adding rides to an open logbook
+  }
+
+  function parse(text) {
+    return RideStats.prepare(RideCsv.parse(text));
   }
 
   function loadText(text, fileName) {
     let parsed;
     try {
-      parsed = RideStats.prepare(RideCsv.parse(text));
+      parsed = parse(text);
     } catch (e) {
-      showError(e.message || String(e));
+      showError(`${fileName}: ${e.message || String(e)}`);
       return;
     }
     el.error.hidden = true;
     ride = parsed;
     ride.fileName = fileName;
+    ride.text = text; // for "Save selection as CSV"
     range = null;
     showViewer();
   }
 
-  function loadFile(file) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => loadText(String(reader.result), file.name);
-    reader.onerror = () => showError("Could not read that file.");
-    reader.readAsText(file, "utf-8");
+  function readFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+      reader.readAsText(file, "utf-8");
+    });
+  }
+
+  /**
+   * One file opens straight in the viewer; several make a logbook (added to the one open, if any).
+   * Each file is read once for its summary; only the File is kept, not its contents.
+   */
+  async function loadFiles(fileList, { add = view === "logbook" } = {}) {
+    const files = [...fileList].filter((f) => f && /\.csv$/i.test(f.name) || f?.type === "text/csv");
+    if (!files.length) { if (fileList.length) showError("Those aren't CSV files."); return; }
+    if (files.length === 1 && !add) {
+      try { loadText(await readFile(files[0]), files[0].name); } catch (e) { showError(e.message); }
+      return;
+    }
+    if (view !== "start" && view !== "logbook") showView("start");
+    el.error.hidden = true;
+    const added = [], failed = [];
+    for (const [k, f] of files.entries()) {
+      progress(`Reading ${k + 1} of ${files.length}: ${f.name}…`);
+      await new Promise((r) => setTimeout(r)); // let the page show the progress
+      try {
+        const r = parse(await readFile(f));
+        added.push({ name: f.name, summary: RideLogbook.summarise(r, f.name), load: () => readFile(f) });
+      } catch (e) {
+        failed.push(f.name);
+      }
+    }
+    progress("");
+    const known = new Set(library.map((e) => `${e.name}|${e.summary.start}`));
+    library = (add ? library : []).concat(added.filter((e) => !known.has(`${e.name}|${e.summary.start}`)));
+    if (!library.length) { showError(`None of the files could be read as a DieselScope ride (${failed.join(", ")}).`); return; }
+    logbook.setEntries(library);
+    showView("logbook");
+    if (failed.length) {
+      const note = $("lb-title");
+      note.textContent += ` · skipped ${failed.length} file(s) that aren't rides: ${failed.join(", ")}`;
+    }
+  }
+
+  async function openEntry(entry) {
+    try { loadText(await entry.load(), entry.name); } catch (e) { showError(e.message); }
   }
 
   // For js/drive.js ("Open from Google Drive").
   window.DieselScopeViewer = { loadText, showError };
 
-  el.file.addEventListener("change", () => { loadFile(el.file.files[0]); el.file.value = ""; });
+  el.file.addEventListener("change", () => { loadFiles(el.file.files, { add: false }); el.file.value = ""; });
+  $("lb-add").addEventListener("change", (e) => { loadFiles(e.target.files, { add: true }); e.target.value = ""; });
   async function loadSample() {
+    let text;
     try {
       const res = await fetch("sample-ride.csv");
       if (!res.ok) throw new Error(res.statusText);
-      loadText(await res.text(), "sample-ride.csv");
+      text = await res.text();
     } catch {
-      showError("The sample can only be loaded from the website (not from a file opened on disk). Use “Choose file” instead.");
+      showError("The sample can only be loaded from the website (not from a file opened on disk). Use “Choose files” instead.");
+      return;
     }
+    loadText(text, "sample-ride.csv"); // Shows its own errors.
   }
   el.sample.addEventListener("click", loadSample);
   if (location.hash === "#sample") loadSample(); // shareable demo link
@@ -64,7 +138,7 @@
     if (e.target === el.drop && (e.key === "Enter" || e.key === " ")) el.file.click();
   });
 
-  // Drop anywhere on the page, on the start screen or on top of an open ride.
+  // Drop anywhere on the page: on the logbook it adds rides, elsewhere it starts over.
   let dragDepth = 0;
   window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; el.drop.classList.add("over"); });
   window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; el.drop.classList.remove("over"); } });
@@ -73,13 +147,42 @@
     e.preventDefault();
     dragDepth = 0;
     el.drop.classList.remove("over");
-    loadFile(e.dataTransfer.files[0]);
+    loadFiles(e.dataTransfer.files);
   });
 
-  el.another.addEventListener("click", () => {
-    el.viewer.hidden = true;
-    el.another.hidden = true;
-    el.start.hidden = false;
+  el.another.addEventListener("click", () => showView("start"));
+  $("back-logbook").addEventListener("click", () => showView("logbook"));
+
+  // ---------- logbook & compare ----------
+
+  const logbook = new RideLogbook.View($("logbook"), {
+    onOpen: (entry) => openEntry(entry),
+    onCompare: async (a, b) => {
+      try {
+        const [ra, rb] = await Promise.all([a, b].map(async (e) => Object.assign(parse(await e.load()), { fileName: e.name })));
+        showCompare(ra, rb, "logbook");
+      } catch (err) { showError(err.message); }
+    },
+  });
+  const compareView = new RideCompare.View($("compare"));
+
+  function showCompare(a, b, back) {
+    compareReturn = back;
+    showView("compare");
+    compareView.show(a, b);
+    document.title = "Compare – DieselScope";
+  }
+  $("cmp-back").addEventListener("click", () => showView(compareReturn));
+
+  $("compare-file").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f || !ride) return;
+    try {
+      const other = Object.assign(parse(await readFile(f)), { fileName: f.name });
+      const [a, b] = [ride, other].sort((x, y) => x.t[0] - y.t[0]);
+      showCompare(a, b, "viewer");
+    } catch (err) { showError(`${f.name}: ${err.message}`); }
   });
 
   // ---------- viewer ----------
@@ -91,9 +194,7 @@
   }
 
   function showViewer() {
-    el.start.hidden = true;
-    el.viewer.hidden = false;
-    el.another.hidden = false;
+    showView("viewer");
     const { title, sub } = rideTitle();
     el.title.textContent = title;
     el.sub.textContent = [ride.car?.label, sub, ride.fileName].filter(Boolean).join(" · ");
@@ -103,22 +204,33 @@
 
     if (!mapView) {
       mapView = new RideMap.RideMapView($("map"));
-      mapView.onHover = (i) => { chartStack.showIndex(i); mapView.showIndex(i); heatView.showIndex(i); showReadout(i); };
+      mapView.onHover = (i) => showAt(i);
     }
     if (!heatView) heatView = new RpmLoadMap.View($("heat-card"), $("heat"), $("heat-summary"), $("heat-tip"));
     heatView.showIndex(null);
     if (!chartStack) {
       chartStack = new RideCharts.ChartStack(el.charts, {
-        onCursor: (i) => { mapView.showIndex(i); heatView.showIndex(i); showReadout(i); },
+        onCursor: (i) => { cursor = i; mapView.showIndex(i); heatView.showIndex(i); showReadout(i); },
         onRange: (r) => setRange(r ? [RideStats.indexAt(ride, r[0]), RideStats.indexAt(ride, r[1])] : null, false),
       });
     }
 
     el.noGps.hidden = ride.gps.length > 0;
     mapView.setRide(ride);
+    const found = RideFindings.of(ride);
+    mapView.setHighlights(found.climbs.map((c) => [c.i0, c.i1]));
     buildColorSelect();
     panels = RideCharts.panelsFor(ride);
     buildChips();
+    chartStack.marks = {
+      bands: [
+        ...found.climbs.map((c) => ({ t0: ride.t[c.i0], t1: ride.t[c.i1], color: CLIMB_BAND })),
+        ...found.regens.map((r) => ({ t0: ride.t[r.i0], t1: ride.t[r.i1], color: REGEN_BAND })),
+      ],
+      ticks: found.shifts.map((s) => ({ t: ride.t[s.i], dir: s.dir })),
+    };
+    showFindings(found);
+    cursor = null;
     chartStack.render(ride, panels);
     setRange(null, true);
     showReadout(null);
@@ -177,6 +289,7 @@
     if (fromUser) chartStack.setRange(r ? [ride.t[r[0]], ride.t[r[1]]] : null);
     mapView.setRange(r);
     el.rangeReset.hidden = !r;
+    el.rangeSave.hidden = !r;
     if (r) {
       const t = (i) => new Date(ride.t[i] * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       el.rangeLabel.textContent = `Selection ${t(r[0])} – ${t(r[1])}`;
@@ -187,6 +300,84 @@
     heatView.setRange(ride, ...(r || [0, ride.n - 1]));
   }
   el.rangeReset.addEventListener("click", () => setRange(null, true));
+
+  /** Saves the zoomed part as its own ride CSV (same format, so the app and this viewer read it). */
+  el.rangeSave.addEventListener("click", () => {
+    if (!range || !ride.text) return;
+    const [i0, i1] = range;
+    const hms = (i) => new Date(ride.t[i] * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+    const csv = RideCsv.slice(ride.text, i0, i1, `Selection ${hms(i0)} – ${hms(i1)} of ${ride.fileName}`);
+    const base = ride.fileName.replace(/\.csv$/i, "");
+    const a = Object.assign(document.createElement("a"), {
+      href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })),
+      download: `${base}_${hms(i0).replace(/:/g, "-")}_${hms(i1).replace(/:/g, "-")}.csv`,
+    });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  });
+
+  // ---------- found in the ride: climbs, gear changes, DPF regenerations ----------
+
+  const CLIMB_BAND = "rgba(255, 179, 0, 0.13)";
+  const REGEN_BAND = "rgba(239, 83, 80, 0.14)";
+
+  function showFindings(f) {
+    const parts = [];
+    if (f.climbs.length) parts.push(`${f.climbs.length} climb${f.climbs.length > 1 ? "s" : ""} (amber on the charts and map, from ${f.climbSource} height)`);
+    if (f.shifts.length) parts.push(`${f.shifts.length} gear changes (▲▼ on the RPM chart)`);
+    for (const r of f.regens) parts.push(`DPF regeneration ${duration(ride.t[r.i1] - ride.t[r.i0])} (red on the charts)`);
+    $("found-card").hidden = parts.length === 0;
+    $("found-summary").textContent = parts.join(" · ");
+    const list = $("climb-list");
+    list.replaceChildren(...f.climbs.map((c, k) => {
+      const li = document.createElement("li");
+      const b = li.appendChild(document.createElement("button"));
+      b.className = "climb";
+      const bits = [
+        `+${Math.round(c.gainM)} m over ${(c.lengthM / 1000).toFixed(1)} km (${c.gradePct.toFixed(1)} %)`,
+        clock(c.durationS).join(" "),
+        c.avgKmh != null ? `${Math.round(c.avgKmh)} km/h` : null,
+        c.fuelL != null ? `${(c.fuelL * 1000).toFixed(0)} mL` : null,
+        c.avgRpm != null ? `${Math.round(c.avgRpm)} rpm` : null,
+      ].filter(Boolean);
+      b.textContent = `Climb ${k + 1}: ${bits.join(" · ")}`;
+      b.title = "Zoom to this climb";
+      b.addEventListener("click", () => setRange([c.i0, c.i1], true));
+      return li;
+    }));
+  }
+
+  // ---------- keyboard: step through the ride ----------
+
+  let cursor = null;
+  function showAt(i) {
+    cursor = i;
+    chartStack.showIndex(i);
+    mapView.showIndex(i);
+    heatView.showIndex(i);
+    showReadout(i);
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (view !== "viewer" || !ride || e.ctrlKey || e.metaKey || e.altKey) return;
+    // Typing in a field keeps its keys; a focused button (e.g. after a click) doesn't use these.
+    if (e.target.closest?.("input, select, textarea")) return;
+    const [lo, hi] = range || [0, ride.n - 1];
+    const step = e.shiftKey ? 20 : 1; // 2 samples per second: Shift = 10 s
+    let i = cursor ?? lo;
+    switch (e.key) {
+      case "ArrowRight": i = cursor == null ? lo : Math.min(hi, i + step); break;
+      case "ArrowLeft": i = cursor == null ? hi : Math.max(lo, i - step); break;
+      case "Home": i = lo; break;
+      case "End": i = hi; break;
+      case "Escape": if (range) setRange(null, true); return;
+      default: return;
+    }
+    e.preventDefault();
+    showAt(i);
+  });
 
   // ---------- stats ----------
 
@@ -265,7 +456,9 @@
     el.readoutTime.textContent = `${t.toLocaleTimeString()} · +${duration(rideS)}`;
     const frag = document.createDocumentFragment();
     for (const k of ride.valueKeys) {
-      const v = ride.cols[k][i];
+      // Values read every few seconds: the latest reading, if it is recent.
+      let v = ride.cols[k][i];
+      for (let j = i - 1; v == null && j >= 0 && ride.t[i] - ride.t[j] <= 8; j--) v = ride.cols[k][j];
       const row = document.createElement("div");
       row.append(
         Object.assign(document.createElement("dt"), { textContent: name(k), title: ride.docs[k]?.description || "" }),

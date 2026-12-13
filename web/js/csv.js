@@ -93,5 +93,35 @@ const RideCsv = (() => {
     return { title, car, columns, docs, review, n, t, cols };
   }
 
-  return { parse };
+  /**
+   * A new CSV with only samples i0..i1 (as counted by parse), keeping the '#' legend so the app,
+   * pandas and this viewer read it like any ride. [note] is added as a '#' line under the title.
+   */
+  function slice(text, i0, i1, note) {
+    const bom = text.charCodeAt(0) === 0xfeff ? "\ufeff" : "";
+    if (bom) text = text.slice(1);
+    const lines = text.split(/\r?\n/);
+    const out = [];
+    let i = 0;
+    for (; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.startsWith("#")) { if (line.trim() === "") continue; break; }
+      out.push(line);
+      if (out.length === 1 && note) out.push(`# ${note.replace(/,/g, ";")}`);
+    }
+    const header = lines[i];
+    const nCols = header.split(",").length;
+    out.push(header);
+    let n = 0;
+    for (i++; i < lines.length; i++) {
+      const line = lines[i];
+      if (line === "" || line.startsWith("#")) continue;
+      if (line.split(",").length < nCols - 1) continue; // same rule as parse
+      if (n >= i0 && n <= i1) out.push(line);
+      if (++n > i1) break;
+    }
+    return bom + out.join("\n") + "\n";
+  }
+
+  return { parse, slice };
 })();

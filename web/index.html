@@ -20,7 +20,8 @@
     </a>
     <span class="section">Ride viewer</span>
     <div class="spacer"></div>
-    <button id="open-another" class="btn ghost" hidden>Open another ride</button>
+    <button id="back-logbook" class="btn ghost" hidden>‹ Logbook</button>
+    <button id="open-another" class="btn ghost" hidden>Open other rides</button>
   </header>
 
   <main id="start" class="start">
@@ -29,11 +30,12 @@
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
       </svg>
-      <h1>Drop a ride CSV here</h1>
-      <p>In the DieselScope app open Rides → a ride → <b>Share CSV</b> or <b>Save to…</b>, then drop the file here.</p>
+      <h1>Drop ride CSVs here</h1>
+      <p>In the DieselScope app open Rides → a ride → <b>Share CSV</b> or <b>Save to…</b>, then drop the file here.
+        Drop <b>several</b> at once for a logbook of all of them.</p>
       <div class="actions">
-        <label class="btn primary">Choose file
-          <input id="file" type="file" accept=".csv,text/csv" hidden>
+        <label class="btn primary">Choose files
+          <input id="file" type="file" accept=".csv,text/csv" multiple hidden>
         </label>
         <button id="sample" class="btn">Try a sample ride</button>
       </div>
@@ -51,7 +53,56 @@
       </div>
       <p class="fine">Your file is read only in this browser tab. Nothing is uploaded.
         With <b>Back up rides to Google Drive</b> on (app → App tab), rides also appear under “Open from Google Drive”.</p>
+      <p id="progress" class="fine" hidden></p>
       <p id="error" class="error" role="alert" hidden></p>
+    </div>
+  </main>
+
+  <main id="logbook" class="logbook" hidden>
+    <div class="ride-head">
+      <h1>Logbook</h1>
+      <span id="lb-title" class="dim"></span>
+      <label class="lb-filter" hidden>Car <select id="lb-car"></select></label>
+      <div class="spacer"></div>
+      <label class="btn small">Add rides…
+        <input id="lb-add" type="file" accept=".csv,text/csv" multiple hidden>
+      </label>
+    </div>
+    <div id="lb-cars" class="lb-cars"></div>
+    <div id="lb-trends" class="lb-trends"></div>
+    <div class="lb-bar">
+      <button id="lb-compare" class="btn small" disabled>Tick 2 rides to compare</button>
+      <span class="dim hint">Click a ride to open it · click a column to sort</span>
+    </div>
+    <div class="card lb-table-wrap"><table id="lb-table" class="lb-table"></table></div>
+  </main>
+
+  <main id="compare" class="compare" hidden>
+    <div class="ride-head">
+      <h1>Compare</h1>
+      <span class="cmp-tag a"><i></i>A <span id="cmp-a"></span></span>
+      <span class="cmp-tag b"><i></i>B <span id="cmp-b"></span></span>
+      <div class="spacer"></div>
+      <label>Line up by <select id="cmp-axis">
+        <option value="dist">distance driven</option>
+        <option value="time">time since start</option>
+      </select></label>
+      <button id="cmp-back" class="btn small">‹ Back</button>
+    </div>
+    <div class="layout">
+      <div class="col-map">
+        <section class="card cmp-stats-card">
+          <table id="cmp-stats" class="cmp-stats">
+            <thead><tr><th></th><th class="num a">A</th><th class="num b">B</th><th class="num dim">B − A</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </section>
+        <section class="card map-card"><div id="cmp-map" class="cmp-map"></div></section>
+      </div>
+      <div class="col-charts">
+        <p class="dim hint cmp-hint">The same spot on the road is at the same place on every chart · drag to zoom · double-click to reset</p>
+        <div id="cmp-charts" class="charts"></div>
+      </div>
     </div>
   </main>
 
@@ -59,6 +110,10 @@
     <div class="ride-head">
       <h1 id="ride-title"></h1>
       <span id="ride-sub" class="dim"></span>
+      <div class="spacer"></div>
+      <label class="btn small" title="Open a second ride to compare with this one">Compare with…
+        <input id="compare-file" type="file" accept=".csv,text/csv" hidden>
+      </label>
     </div>
 
     <div class="layout">
@@ -79,6 +134,11 @@
           <p id="readout-hint" class="dim">Hover the map or a chart to see every value at that moment.</p>
           <dl id="readout"></dl>
         </section>
+        <section id="found-card" class="card found-card" hidden>
+          <h2>Found in this ride</h2>
+          <p id="found-summary" class="dim"></p>
+          <ul id="climb-list" class="climb-list"></ul>
+        </section>
         <section id="review-card" class="card review-card" hidden>
           <h2>Drive review</h2>
           <dl id="review" class="review"></dl>
@@ -89,7 +149,8 @@
         <div class="range-bar">
           <span id="range-label">Whole ride</span>
           <button id="range-reset" class="btn small" hidden>Show whole ride</button>
-          <span class="dim hint">Drag across a chart to zoom in · double-click to reset</span>
+          <button id="range-save" class="btn small" hidden>Save selection as CSV</button>
+          <span class="dim hint">Drag across a chart to zoom · double-click or Esc to reset · ← → step through the ride</span>
         </div>
         <div id="stats" class="stats"></div>
         <section id="heat-card" class="card heat-card" hidden>
@@ -116,9 +177,12 @@
   <!-- Classic scripts (not modules) so the page also works when opened straight from disk. -->
   <script src="js/csv.js"></script>
   <script src="js/ride.js"></script>
+  <script src="js/climbs.js"></script>
   <script src="js/map.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/heatmap.js"></script>
+  <script src="js/logbook.js"></script>
+  <script src="js/compare.js"></script>
   <script src="js/main.js"></script>
   <script src="js/drive-config.js"></script>
   <script src="js/drive.js"></script>

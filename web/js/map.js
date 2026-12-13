@@ -9,6 +9,8 @@ const RideMap = (() => {
     "#9dc8f7", "#b6d5f8", "#cce3fd"];
   const NO_VALUE = "#5b6672";
   const OUTSIDE = "#3a4550";
+  /** Climbs: amber, the app's "attention" colour. */
+  const HIGHLIGHT = "#ffb300";
   const PICK_RADIUS_PX = 24;
 
   function lerpHex(a, b, f) {
@@ -50,6 +52,7 @@ const RideMap = (() => {
       this.onHover = null;   // (index|null) => void
       this.onPick = null;    // (index) => void
       this.range = null;     // [i0, i1] or null
+      this.highlights = [];  // [[i0, i1]] drawn as a glow under the path (climbs)
 
       let pending = null;
       this.map.on("mousemove", (e) => {
@@ -70,6 +73,7 @@ const RideMap = (() => {
     setRide(ride) {
       this.ride = ride;
       this.range = null;
+      this.highlights = [];
       this.marker.remove();
       if (!ride.gps.length) {
         this.pathLayer.clearLayers();
@@ -91,6 +95,12 @@ const RideMap = (() => {
       this.scale = r;
       this.redraw();
       return r;
+    }
+
+    /** Sample ranges to mark on the path (e.g. climbs). */
+    setHighlights(ranges) {
+      this.highlights = ranges || [];
+      this.redraw();
     }
 
     setRange(range) {
@@ -141,6 +151,10 @@ const RideMap = (() => {
 
       const opts = { renderer: this.renderer, interactive: false, lineCap: "round", lineJoin: "round" };
       L.polyline(casing, { ...opts, color: "#05070a", weight: 7, opacity: 0.85 }).addTo(this.pathLayer);
+      for (const [h0, h1] of this.highlights) {
+        const pts = ride.gps.filter((i) => i >= h0 && i <= h1).map((i) => [lat[i], lon[i]]);
+        if (pts.length > 1) L.polyline(pts, { ...opts, color: HIGHLIGHT, weight: 12, opacity: 0.45 }).addTo(this.pathLayer);
+      }
       // Dimmed parts first so the selected range is drawn on top.
       for (const pass of [true, false]) {
         for (const run of runs) {

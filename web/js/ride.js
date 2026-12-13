@@ -41,7 +41,25 @@ const RideStats = (() => {
     ride.valueKeys = ride.columns.filter(
       (c) => c in cols && !NON_VALUES.has(c) && cols[c].some((v) => v != null),
     );
+    ride.trackM = track(ride);
     return ride;
+  }
+
+  /**
+   * Distance driven up to each sample, for lining up two rides: the car's speed integrated over
+   * time (works in tunnels and without GPS), else the GPS distance.
+   */
+  function track(ride) {
+    const { n, t, cols } = ride;
+    const v = cols.speed?.some((x) => x != null) ? cols.speed : cols.gps_speed_kmh;
+    if (!v || !v.some((x) => x != null)) return ride.gps.length ? ride.distM : null;
+    const out = new Array(n).fill(0);
+    for (let i = 1; i < n; i++) {
+      const dt = Math.min(Math.max(t[i] - t[i - 1], 0), MAX_DT_S);
+      const s = v[i] ?? v[i - 1] ?? 0;
+      out[i] = out[i - 1] + (s / 3.6) * dt;
+    }
+    return out;
   }
 
   function range(arr, i0, i1) {
@@ -56,10 +74,16 @@ const RideStats = (() => {
     return cnt ? { min, max, avg: sum / cnt } : null;
   }
 
+  /** Fuel flow column: the car's own (diesel, some petrol) or the app's calculation from air flow (petrol). */
+  function fuelKey(ride) {
+    return ["fuel_rate", "fuel_calc"].find((k) => ride.valueKeys.includes(k)) || null;
+  }
+
   /** Fuel in litres from the L/h rate, integrated over time. */
   function fuelL(ride, i0, i1) {
-    const rate = ride.cols.fuel_rate;
-    if (!rate || !rate.some((v) => v != null)) return null;
+    const key = fuelKey(ride);
+    if (!key) return null;
+    const rate = ride.cols[key];
     let l = 0;
     for (let i = i0 + 1; i <= i1; i++) {
       const dt = ride.t[i] - ride.t[i - 1];
@@ -74,7 +98,8 @@ const RideStats = (() => {
     const c = ride.cols;
     const has = (k) => ride.valueKeys.includes(k);
     const durationS = ride.t[i1] - ride.t[i0];
-    const distKm = ride.gps.length ? (ride.distM[i1] - ride.distM[i0]) / 1000 : null;
+    const distKm = ride.gps.length ? (ride.distM[i1] - ride.distM[i0]) / 1000
+      : ride.trackM ? (ride.trackM[i1] - ride.trackM[i0]) / 1000 : null;
     const speedKey = has("speed") ? "speed" : has("gps_speed_kmh") ? "gps_speed_kmh" : null;
     const fuel = fuelL(ride, i0, i1);
     return {
@@ -104,5 +129,5 @@ const RideStats = (() => {
     return time - t[lo] < t[hi] - time ? lo : hi;
   }
 
-  return { prepare, summary, range, indexAt };
+  return { prepare, summary, range, indexAt, fuelL, fuelKey };
 })();

@@ -190,3 +190,62 @@ select {
 .drive-item { width: 100%; text-align: left; padding: 8px 12px; background: transparent; border: 0; color: var(--text);
   font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
 .drive-item:hover, .drive-item:focus-visible { background: var(--tile); outline: none; }
+
+/* Header buttons, spacer inside headings */
+.ride-head .spacer { flex: 1; }
+.ride-head label { color: var(--dim); display: inline-flex; align-items: center; gap: 6px; }
+.ride-head label.btn { color: var(--text); }
+#progress { color: var(--accent); }
+
+/* Found in this ride: climbs, gear changes, DPF regenerations */
+.found-card { padding: 12px 14px; }
+.found-card h2 { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.found-card p { margin: 0 0 6px; font-size: 12px; }
+.climb-list { list-style: none; margin: 0; padding: 0; }
+.climb {
+  width: 100%; text-align: left; padding: 5px 8px; margin: 0; border: 0; border-left: 3px solid #ffb300;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.climb:hover, .climb:focus-visible { background: var(--tile); outline: none; }
+.climb-list li + li { margin-top: 2px; }
+
+/* Logbook */
+.logbook, .compare { padding: 16px; max-width: 1800px; margin: 0 auto; }
+.lb-cars { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.lb-car { padding: 12px 14px; }
+.lb-car h2 { font-size: 15px; margin-bottom: 8px; }
+.lb-car dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; }
+.lb-car dt { color: var(--dim); }
+.lb-car dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.lb-trends { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.lb-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.lb-bar .btn:disabled { opacity: .55; cursor: default; }
+.lb-table-wrap { overflow-x: auto; }
+.lb-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.lb-table th, .lb-table td { padding: 7px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.lb-table .num { text-align: right; }
+.lb-table tbody tr { cursor: pointer; }
+.lb-table tbody tr:hover, .lb-table tbody tr:focus-visible { background: #1a2129; outline: none; }
+.lb-table tbody tr:last-child td { border-bottom: 0; }
+.th-sort { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; color: var(--dim); cursor: pointer; letter-spacing: .3px; }
+.th-sort:hover { color: var(--text); }
+.lb-table input { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+
+/* Compare */
+.cmp-tag { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.cmp-tag span { font-weight: 400; color: var(--dim); }
+.cmp-tag i { width: 12px; height: 4px; border-radius: 2px; display: inline-block; }
+.cmp-tag.a i { background: #338ced; }
+.cmp-tag.b i { background: #e76624; }
+.cmp-stats-card { padding: 8px 12px; }
+.cmp-stats { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.cmp-stats th, .cmp-stats td { padding: 5px 6px; border-bottom: 1px solid var(--border); text-align: left; font-weight: 400; }
+.cmp-stats thead th { font-size: 12px; color: var(--dim); }
+.cmp-stats tbody th { color: var(--dim); }
+.cmp-stats .num { text-align: right; }
+.cmp-stats thead .a { color: #6aabf1; font-weight: 600; }
+.cmp-stats thead .b { color: #f0915c; font-weight: 600; }
+.cmp-stats tr:last-child th, .cmp-stats tr:last-child td { border-bottom: 0; }
+.cmp-map { height: 46vh; min-height: 300px; background: #0e1217; }
+.cmp-hint { margin: 0 0 10px; }
