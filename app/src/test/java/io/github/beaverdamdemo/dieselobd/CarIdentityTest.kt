@@ -72,6 +72,9 @@ class CarIdentityTest {
         val car = Car(1, "WBA8K11090K123456", EngineType.DIESEL, true, null)
         val csv = io.github.beaverdamdemo.dieselobd.data.CsvExporter.toCsv(emptyList(), ride, car)
         org.junit.Assert.assertTrue(csv.contains("\n# Car: BMW · diesel · turbo (VIN WBA8K11090K123456)\n"))
+        org.junit.Assert.assertTrue(csv.contains("\n# Car + driver weight: 1250 kg (default)\n"))
+        val weighed = io.github.beaverdamdemo.dieselobd.data.CsvExporter.toCsv(emptyList(), ride, car.copy(massKg = 1680))
+        org.junit.Assert.assertTrue(weighed.contains("\n# Car + driver weight: 1680 kg\n"))
         org.junit.Assert.assertFalse(io.github.beaverdamdemo.dieselobd.data.CsvExporter.toCsv(emptyList(), ride, null).contains("# Car:"))
     }
 }

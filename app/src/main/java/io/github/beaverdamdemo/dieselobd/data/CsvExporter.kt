@@ -34,7 +34,11 @@ object CsvExporter {
 
         val started = ride?.let { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it.startMs)) }
         line("DieselScope ride export" + (ride?.let { " – ride ${it.id} started $started" } ?: ""))
-        car?.let { line("Car: ${it.label}" + (it.vin?.let { v -> " (VIN $v)" } ?: "")) }
+        car?.let {
+            line("Car: ${it.label}" + (it.vin?.let { v -> " (VIN $v)" } ?: ""))
+            // For power estimates (website hill climbs); "default" = not set in the app yet.
+            line("Car + driver weight: ${it.massOrDefault} kg" + if (it.massKg == null) " (default)" else "")
+        }
         line("The data table starts below these '#' lines: one row per sample (2 per second). Empty cell = no value at that moment.")
         line("Python: pandas.read_csv(path; comment='#')")
         line("Gear changes: rows where gear_shift is 1 (up) or -1 (down). pandas: df[df.gear_shift != 0]")

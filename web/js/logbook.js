@@ -29,6 +29,12 @@ const RideLogbook = (() => {
       climbs: f.climbs.length,
       shifts: f.shifts.length,
       regens: f.regens.length,
+      // For "Hill climbs": the same hill in other rides is found by where it starts and ends.
+      hills: f.climbs.map((c) => ({
+        start: c.start, end: c.end, t: ride.t[c.i0], i0: c.i0, i1: c.i1, gainM: c.gainM, lengthM: c.lengthM,
+        gradePct: c.gradePct, durationS: c.durationS, avgKmh: c.avgKmh, entryKmh: c.entryKmh, fuelL: c.fuelL,
+        climbRate: c.durationS > 0 ? c.gainM / (c.durationS / 60) : null,
+      })),
     };
   }
 
@@ -59,7 +65,7 @@ const RideLogbook = (() => {
   class View {
     /**
      * @param el container (#logbook)
-     * @param handlers { onOpen(entry), onCompare(entryA, entryB) }
+     * @param handlers { onOpen(entry), onCompare(entryA, entryB), onHill(attempts, focus) }
      */
     constructor(el, handlers) {
       this.el = el;
@@ -99,6 +105,7 @@ const RideLogbook = (() => {
       const list = this.shown();
       this.renderTotals(list);
       this.renderTrends(list);
+      this.renderHills(list);
       this.renderTable(list);
       this.updateCompare();
     }
@@ -168,6 +175,51 @@ const RideLogbook = (() => {
       make("Consumption", "L/100 km", "l100");
       make("Average speed", "km/h", "avgKmh");
       if (!this.charts.length) box.hidden = true;
+    }
+
+    /** Every hill climbed in these rides; the same hill climbed again is ranked by climb rate. */
+    renderHills(list) {
+      const box = this.el.querySelector("#lb-hills");
+      const groups = RideHills.group(list);
+      box.hidden = !groups.length;
+      if (!groups.length) return;
+      const body = box.querySelector("#lb-hill-list");
+      const date = (t) => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "numeric", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+      box.querySelector("#lb-hills-note").textContent = groups.some((g) => g.attempts.length > 1)
+        ? "Same hill climbed more than once: best climb rate first ★"
+        : "Each hill climbed once so far: drive one again to compare";
+      body.replaceChildren(...groups.map((g, n) => {
+        const d = document.createElement("section");
+        d.className = "card hill-card";
+        const ref = g.ref;
+        d.innerHTML = "<div class='hill-head'><h3></h3><span class='dim'></span><div class='spacer'></div></div><table class='lb-table hill-table'><thead><tr><th></th><th>Date</th><th class='num'>Time</th><th class='num'>m/min</th><th class='num'>Avg km/h</th><th class='num'>In km/h</th><th>Car</th></tr></thead><tbody></tbody></table>";
+        d.querySelector("h3").textContent = `Hill ${n + 1}`;
+        d.querySelector(".hill-head .dim").textContent =
+          `+${Math.round(ref.gainM)} m over ${(ref.lengthM / 1000).toFixed(1)} km · ${ref.gradePct.toFixed(1)} % · ${g.attempts.length} attempt${g.attempts.length > 1 ? "s" : ""}`;
+        if (g.attempts.length > 1) {
+          const b = document.createElement("button");
+          b.className = "btn small";
+          b.textContent = "Overlay attempts";
+          b.addEventListener("click", () => this.handlers.onHill(g.attempts, 0));
+          d.querySelector(".hill-head").appendChild(b);
+        }
+        d.querySelector("tbody").append(...g.attempts.map((a, k) => {
+          const tr = document.createElement("tr");
+          tr.tabIndex = 0;
+          tr.title = "Analyse this climb";
+          const c = a.climb, cells = [
+            k === 0 && g.attempts.length > 1 ? "★" : "",
+            date(a.climb.t),
+            clock(c.durationS), fmt(c.climbRate), fmt(c.avgKmh, 0), fmt(c.entryKmh, 0), a.entry.summary.car,
+          ];
+          cells.forEach((s, j) => tr.appendChild(Object.assign(document.createElement("td"), { textContent: s, className: j >= 2 && j <= 5 ? "num" : "" })));
+          const go = () => this.handlers.onHill(g.attempts, k);
+          tr.addEventListener("click", go);
+          tr.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+          return tr;
+        }));
+        return d;
+      }));
     }
 
     resizeCharts() {

@@ -249,3 +249,29 @@ select {
 .cmp-stats tr:last-child th, .cmp-stats tr:last-child td { border-bottom: 0; }
 .cmp-map { height: 46vh; min-height: 300px; background: #0e1217; }
 .cmp-hint { margin: 0 0 10px; }
+
+/* ---------- hill climbs ---------- */
+.climb-list li { display: flex; align-items: center; gap: 6px; }
+.climb-list .climb { flex: 1; min-width: 0; }
+.climb-list .btn { flex: none; }
+.lb-hills { margin-bottom: 14px; }
+.lb-hills h2 { font-size: 15px; }
+.lb-hill-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 12px; }
+.hill-card { padding: 10px 12px; overflow-x: auto; }
+.hill-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.hill-head h3 { font-size: 14px; }
+.hill-table th { font-size: 12px; color: var(--dim); font-weight: 400; }
+.hill-table td, .hill-table th { padding: 5px 8px; }
+.card-title { font-size: 13px; font-weight: 600; margin: 4px 0 6px; }
+.card-title .dim { font-weight: 400; margin-left: 6px; }
+.mass-input { width: 76px; height: 28px; padding: 0 6px; background: var(--tile); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; font-variant-numeric: tabular-nums; }
+.hl-attempts tbody tr { cursor: pointer; }
+.hl-attempts tbody tr:hover, .hl-attempts tbody tr:focus-visible { background: #1a2129; outline: none; }
+.hl-attempts tbody tr.focus td { color: var(--text); font-weight: 600; }
+.swatch { display: inline-block; width: 12px; height: 4px; border-radius: 2px; vertical-align: middle; }
+.band-bar { display: flex; height: 22px; border-radius: 6px; overflow: hidden; margin: 2px 0 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.band-bar i { display: grid; place-items: center; font-style: normal; color: #0b0e12; font-weight: 600; min-width: 2px; }
+.band-bar .band-below { background: #e76624; }
+.band-bar .band-in { background: #2fb37a; }
+.band-bar .band-above { background: #d9b200; }
+.band-text { margin: 0 0 4px; font-size: 12px; }

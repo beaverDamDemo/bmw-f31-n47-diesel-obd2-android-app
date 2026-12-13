@@ -21,6 +21,8 @@ const RideCsv = (() => {
   const REVIEW_RE = /^Review – ([^:]+): (.*)$/;
   // "Car: BMW · diesel · turbo (VIN WBA…)"; the VIN part is optional.
   const CAR_RE = /^Car: (.*?)(?: \(VIN (\S+)\))?$/;
+  // "Car + driver weight: 1680 kg" – "(default)" when it wasn't set in the app.
+  const MASS_RE = /^Car \+ driver weight: (\d+) kg( \(default\))?$/;
 
   function parseLegendLine(line, docs) {
     const m = LEGEND_RE.exec(line);
@@ -36,6 +38,7 @@ const RideCsv = (() => {
    * @returns {{
    *   title: string, columns: string[], docs: Object<string, object>,
    *   car: {label: string, vin: string}|null,  // null for rides exported before cars were saved
+   *   carMass: {kg: number, isDefault: boolean}|null,  // null before the app wrote it
    *   review: {title: string, text: string}[],  // empty for rides exported before the review existed
    *   n: number, t: number[],            // t = unix seconds (uPlot's time unit)
    *   cols: Object<string, (number|null)[]>
@@ -47,7 +50,7 @@ const RideCsv = (() => {
     const docs = {};
     const review = [];
     let title = "";
-    let car = null;
+    let car = null, carMass = null;
     let i = 0;
     for (; i < lines.length; i++) {
       const line = lines[i];
@@ -60,6 +63,7 @@ const RideCsv = (() => {
       const cm = car ? null : CAR_RE.exec(body);
       if (!title && body.startsWith("DieselScope")) title = body;
       else if (cm) car = { label: cm[1], vin: cm[2] || "" };
+      else if (MASS_RE.test(body)) { const mm = MASS_RE.exec(body); carMass = { kg: Number(mm[1]), isDefault: !!mm[2] }; }
       else if (rv) review.push({ title: rv[1], text: rv[2] });
       else parseLegendLine(body, docs);
     }
@@ -90,7 +94,7 @@ const RideCsv = (() => {
     if (n === 0) throw new Error("The file has a header but no samples.");
 
     const t = cols.t_ms.map((ms) => ms / 1000);
-    return { title, car, columns, docs, review, n, t, cols };
+    return { title, car, carMass, columns, docs, review, n, t, cols };
   }
 
   /**

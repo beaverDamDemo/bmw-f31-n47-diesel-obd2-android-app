@@ -16,8 +16,8 @@
 
   // ---------- views ----------
 
-  const views = { start: el.start, viewer: el.viewer, logbook: $("logbook"), compare: $("compare") };
-  let view = "start", compareReturn = "viewer";
+  const views = { start: el.start, viewer: el.viewer, logbook: $("logbook"), compare: $("compare"), hills: $("hills") };
+  let view = "start", compareReturn = "viewer", hillReturn = "viewer";
   /** Rides of the logbook: [{name, summary, load: async () => text}]. */
   let library = [];
 
@@ -25,7 +25,7 @@
     view = name;
     for (const [k, v] of Object.entries(views)) v.hidden = k !== name;
     el.another.hidden = name === "start";
-    $("back-logbook").hidden = !(library.length > 1 && (name === "viewer" || name === "compare"));
+    $("back-logbook").hidden = !(library.length > 1 && (name === "viewer" || name === "compare" || name === "hills"));
     if (name === "logbook") document.title = "Logbook – DieselScope";
     window.scrollTo(0, 0);
   }
@@ -157,6 +157,7 @@
 
   const logbook = new RideLogbook.View($("logbook"), {
     onOpen: (entry) => openEntry(entry),
+    onHill: (attempts, focus) => openHill(attempts, focus),
     onCompare: async (a, b) => {
       try {
         const [ra, rb] = await Promise.all([a, b].map(async (e) => Object.assign(parse(await e.load()), { fileName: e.name })));
@@ -165,6 +166,36 @@
     },
   });
   const compareView = new RideCompare.View($("compare"));
+
+  // ---------- hill climbs ----------
+
+  const hillView = new RideHills.View($("hills"), { onBack: () => showView(hillReturn) });
+
+  function showHill(attempts, focus, back) {
+    hillReturn = back;
+    showView("hills");
+    hillView.show(attempts, focus);
+    document.title = "Hill climb – DieselScope";
+  }
+
+  /** From the logbook: up to 8 attempts of one hill, each timed over the same road as the first. */
+  async function openHill(group, focus) {
+    const picked = group.slice(0, 8);
+    if (focus >= picked.length) { picked[picked.length - 1] = group[focus]; focus = picked.length - 1; }
+    try {
+      const rides = new Map();
+      for (const a of picked) {
+        if (!rides.has(a.entry)) rides.set(a.entry, Object.assign(parse(await a.entry.load()), { fileName: a.entry.name }));
+      }
+      const ref = picked[focus].climb;
+      const attempts = picked.map((a) => {
+        const ride = rides.get(a.entry);
+        const [i0, i1] = RideHills.stretch(ride, a.climb, ref);
+        return { ride, i0, i1 };
+      });
+      showHill(attempts, focus, "logbook");
+    } catch (err) { showError(err.message); }
+  }
 
   function showCompare(a, b, back) {
     compareReturn = back;
@@ -345,6 +376,11 @@
       b.textContent = `Climb ${k + 1}: ${bits.join(" · ")}`;
       b.title = "Zoom to this climb";
       b.addEventListener("click", () => setRange([c.i0, c.i1], true));
+      const go = li.appendChild(document.createElement("button"));
+      go.className = "btn small";
+      go.textContent = "Analyse ›";
+      go.title = "Power, climb rate, power band and heat on this climb";
+      go.addEventListener("click", () => showHill([{ ride, i0: c.i0, i1: c.i1 }], 0, "viewer"));
       return li;
     }));
   }

@@ -70,6 +70,10 @@
     </div>
     <div id="lb-cars" class="lb-cars"></div>
     <div id="lb-trends" class="lb-trends"></div>
+    <section id="lb-hills" class="lb-hills" hidden>
+      <div class="lb-bar"><h2>Hill climbs</h2><span id="lb-hills-note" class="dim"></span></div>
+      <div id="lb-hill-list" class="lb-hill-list"></div>
+    </section>
     <div class="lb-bar">
       <button id="lb-compare" class="btn small" disabled>Tick 2 rides to compare</button>
       <span class="dim hint">Click a ride to open it · click a column to sort</span>
@@ -102,6 +106,48 @@
       <div class="col-charts">
         <p class="dim hint cmp-hint">The same spot on the road is at the same place on every chart · drag to zoom · double-click to reset</p>
         <div id="cmp-charts" class="charts"></div>
+      </div>
+    </div>
+  </main>
+
+  <main id="hills" class="compare hills" hidden>
+    <div class="ride-head">
+      <h1>Hill climb</h1>
+      <span id="hl-sub" class="dim"></span>
+      <div class="spacer"></div>
+      <label title="Car with driver and load: used for the power estimate">Car + driver
+        <input id="hl-mass" class="mass-input" type="number" min="500" max="5000" step="10"> kg
+        <span id="hl-mass-note" class="dim"></span></label>
+      <button id="hl-mass-reset" class="btn ghost small" hidden>Use the app's</button>
+      <button id="hl-back" class="btn small">‹ Back</button>
+    </div>
+    <div class="layout">
+      <div class="col-map">
+        <section class="card map-card"><div id="hl-map" class="cmp-map"></div></section>
+        <section id="hl-attempts-card" class="card cmp-stats-card" hidden>
+          <h2 class="card-title">Attempts <span class="dim">same stretch of road · click one for detail</span></h2>
+          <table id="hl-attempts" class="cmp-stats hl-attempts">
+            <thead><tr><th></th><th>Date</th><th class="num">Time</th><th class="num">m/min</th><th class="num">km/h</th><th class="num">In</th><th class="num">kW</th><th class="num">mL</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </section>
+        <section id="hl-band-card" class="card cmp-stats-card" hidden>
+          <h2 class="card-title">Power band <span id="hl-band-title" class="dim"></span></h2>
+          <div id="hl-band-bar" class="band-bar"></div>
+          <p id="hl-band-text" class="dim band-text"></p>
+        </section>
+        <section id="hl-heat-card" class="card cmp-stats-card" hidden>
+          <h2 class="card-title">Heat <span class="dim">how hot the climb made it</span></h2>
+          <table id="hl-heat" class="cmp-stats">
+            <thead><tr><th></th><th class="num">Bottom</th><th class="num">Top</th><th class="num">Hottest</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </section>
+      </div>
+      <div class="col-charts">
+        <div id="hl-stats" class="stats"></div>
+        <p class="dim hint cmp-hint">Over distance from the bottom · drag to zoom · double-click to reset · power is estimated from speed, slope and weight</p>
+        <div id="hl-charts" class="charts"></div>
       </div>
     </div>
   </main>
@@ -183,6 +229,7 @@
   <script src="js/heatmap.js"></script>
   <script src="js/logbook.js"></script>
   <script src="js/compare.js"></script>
+  <script src="js/hills.js"></script>
   <script src="js/main.js"></script>
   <script src="js/drive-config.js"></script>
   <script src="js/drive.js"></script>
