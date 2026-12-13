@@ -19,6 +19,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import io.github.beaverdamdemo.dieselobd.ui.ScreenSize
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -184,6 +194,10 @@ private fun AppRoot() {
     var openHill by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val snackbar = remember { SnackbarHostState() }
+    // Sideways (phone or tablet): tabs down the left edge to keep the height for the content.
+    val sideNav = ScreenSize.isLandscape()
+    // Tablet sideways: enough width for the ride list and a ride next to each other.
+    val twoPane = ScreenSize.isTabletLandscape()
 
     BackHandler(enabled = openRide != null) { openRide = null }
 
@@ -206,7 +220,7 @@ private fun AppRoot() {
         },
         topBar = { BrandHeader(Tab.entries[tab].label) },
         bottomBar = {
-            Column {
+            if (!sideNav) Column {
                 HorizontalDivider(color = AppColors.Border)
                 NavigationBar(containerColor = AppColors.Background, tonalElevation = 0.dp) {
                     Tab.entries.forEachIndexed { i, t ->
@@ -227,13 +241,35 @@ private fun AppRoot() {
                 }
             }
         },
-    ) { padding ->
+    ) { padding -> Row(Modifier.fillMaxSize().padding(padding)) {
+        // Held sideways: tabs down the left edge, so the content keeps the full height.
+        if (sideNav) {
+            // The Scaffold padding already keeps it clear of system bars and cutouts.
+            NavigationRail(containerColor = AppColors.Background, windowInsets = WindowInsets(0)) {
+                Tab.entries.forEachIndexed { i, t ->
+                    NavigationRailItem(
+                        selected = tab == i,
+                        onClick = { goTo(i); openRide = null },
+                        icon = { Icon(t.icon, contentDescription = null) },
+                        label = { Text(t.label, fontSize = 11.sp) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = AppColors.Accent,
+                            selectedTextColor = AppColors.Accent,
+                            indicatorColor = AppColors.Accent.copy(alpha = 0.14f),
+                            unselectedIconColor = AppColors.Dim,
+                            unselectedTextColor = AppColors.Dim,
+                        ),
+                    )
+                }
+            }
+            VerticalDivider(color = AppColors.Border)
+        }
         // No swiping while a ride or a hill comparison is open: a sideways finger movement there
         // should not throw you out of it. The Live tab swipes through its own pages first.
         val inDetail = openRide != null || (ridesSection == RidesSection.CLIMBS && openHill != null)
         HorizontalPager(
             pager,
-            Modifier.fillMaxSize().padding(padding),
+            Modifier.weight(1f).fillMaxSize(),
             userScrollEnabled = !(tab == Tab.RIDES.ordinal && inDetail),
             key = { Tab.entries[it].name },
         ) { page ->
@@ -242,16 +278,33 @@ private fun AppRoot() {
                 Tab.DATA -> DataScreen()
                 Tab.RIDES -> {
                     val id = openRide
-                    if (id == null) RidesScreen(
-                        onOpen = { openRide = it },
-                        section = ridesSection, onSection = { ridesSection = it },
-                        openHill = openHill, onOpenHill = { openHill = it },
-                    )
-                    else RideDetailScreen(rideId = id, onBack = { openRide = null })
+                    @Composable
+                    fun list(modifier: Modifier) = Box(modifier) {
+                        RidesScreen(
+                            onOpen = { openRide = it },
+                            section = ridesSection, onSection = { ridesSection = it },
+                            openHill = openHill, onOpenHill = { openHill = it },
+                        )
+                    }
+                    when {
+                        // Tablet sideways: the ride list stays on the left, the ride opens beside it.
+                        twoPane && ridesSection == RidesSection.RIDES -> Row(Modifier.fillMaxSize()) {
+                            list(Modifier.weight(0.38f).fillMaxHeight())
+                            VerticalDivider(color = AppColors.Border)
+                            Box(Modifier.weight(0.62f).fillMaxHeight()) {
+                                if (id != null) key(id) { RideDetailScreen(rideId = id, onBack = { openRide = null }) }
+                                else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text("Tap a ride to see it here", color = AppColors.Dim)
+                                }
+                            }
+                        }
+                        id == null -> list(Modifier.fillMaxSize())
+                        else -> RideDetailScreen(rideId = id, onBack = { openRide = null })
+                    }
                 }
                 Tab.DIAG -> DiagnosticsScreen()
                 Tab.APP -> AppScreen()
             }
         }
-    }
+    } }
 }

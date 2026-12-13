@@ -214,7 +214,12 @@ private val PETROL_PRIORITY = listOf(
 
 private fun priority(engine: EngineType) = if (engine == EngineType.PETROL) PETROL_PRIORITY else DIESEL_PRIORITY
 
+/** Tiles per page on a phone; a tablet shows more (see [LiveScreen]). */
 private const val TILE_COUNT = 12
+/** Phone held sideways: little height, so 2 rows of 4 that are still readable. */
+private const val PHONE_LANDSCAPE_TILES = 8
+private const val TABLET_PORTRAIT_TILES = 18
+private const val TABLET_LANDSCAPE_TILES = 16
 private const val EXTRA_COUNT = 6
 /** Live pages of [TILE_COUNT] tiles each; page 1 is the main one above, the rest hold what is left. */
 private const val MAX_PAGES = 3
@@ -252,19 +257,19 @@ private fun isAvailable(key: String, info: Map<String, PidInfo>, engine: EngineT
 private val logical = compareBy<TileSpec> { ValueOrder.index(it.key) }
 
 /**
- * Live pages, each up to [TILE_COUNT] tiles in logical order. Page 1 = the most important values
+ * Live pages, each up to [tileCount] tiles in logical order. Page 1 = the most important values
  * the car answers (as before); pages 2 and 3 = everything else it answers, only as many pages as
  * there are values for. Before the first scan only page 1 exists (we don't know what works yet).
  */
-private fun choosePages(info: Map<String, PidInfo>, engine: EngineType): List<List<TileSpec>> {
+private fun choosePages(info: Map<String, PidInfo>, engine: EngineType, tileCount: Int): List<List<TileSpec>> {
     val prio = priority(engine)
     val avail = if (info.isEmpty()) prio else prio.filter { isAvailable(it.key, info, engine) }
     // Battery voltage always goes into the small line, never takes a big tile.
     val tiles = avail.filter { it.key != DerivedKeys.VOLTAGE }
-    val main = tiles.take(TILE_COUNT).sortedWith(logical)
+    val main = tiles.take(tileCount).sortedWith(logical)
     if (info.isEmpty()) return listOf(main)
-    val rest = (tiles.drop(TILE_COUNT) + more(engine).filter { isAvailable(it.key, info, engine) }).sortedWith(logical)
-    return listOf(main) + rest.chunked(TILE_COUNT).take(MAX_PAGES - 1)
+    val rest = (tiles.drop(tileCount) + more(engine).filter { isAvailable(it.key, info, engine) }).sortedWith(logical)
+    return listOf(main) + rest.chunked(tileCount).take(MAX_PAGES - 1)
 }
 
 /** The small line under the tiles: the most important values that are NOT on the page shown. */
@@ -285,7 +290,16 @@ fun LiveScreen() {
     val pidInfo by ObdManager.pidInfo.collectAsStateWithLifecycle()
     val warmup by ObdManager.warmup.collectAsStateWithLifecycle()
     val engine = conn.engine
-    val pages = remember(pidInfo, engine) { choosePages(pidInfo, engine) }
+    // Tablet: more tiles; held sideways, the RPM × load map stays beside them.
+    val tablet = ScreenSize.isTablet()
+    val landscape = ScreenSize.isLandscape()
+    val sideMap = tablet && landscape
+    val tileCount = when {
+        !tablet -> if (landscape) PHONE_LANDSCAPE_TILES else TILE_COUNT
+        landscape -> TABLET_LANDSCAPE_TILES
+        else -> TABLET_PORTRAIT_TILES
+    }
+    val pages = remember(pidInfo, engine, tileCount) { choosePages(pidInfo, engine, tileCount) }
     // Page 1 is the default every time the Live tab opens; swipe or tap 2/3 for the rest.
     val pager = rememberPagerState(pageCount = { pages.size })
     val currentPage = pages.getOrElse(pager.currentPage) { pages.first() }
@@ -337,16 +351,20 @@ fun LiveScreen() {
         Spacer(Modifier.height(4.dp))
         if (conn.state == ConnState.CONNECTED || conn.reconnecting) DpfBanner(dpf, now)
 
-        if (showMap) {
-            fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= 3_000 }?.value
-            RpmLoadMap(
-                rpmLoad, "RPM × load since connecting – dot = now",
-                Modifier.weight(1f).fillMaxWidth(),
-                currentRpm = fresh(Pids.RPM.key), currentLoad = fresh(Pids.LOAD.key),
-            )
-        } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            // 12 tiles: 2 x 6 in portrait, 4 x 3 in landscape.
-            val cols = if (maxWidth > maxHeight) 4 else 2
+        fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= 3_000 }?.value
+        @Composable
+        fun rpmLoadMap(modifier: Modifier) = RpmLoadMap(
+            rpmLoad, "RPM × load since connecting – dot = now", modifier,
+            currentRpm = fresh(Pids.RPM.key), currentLoad = fresh(Pids.LOAD.key),
+        )
+        @Composable
+        fun tileGrid(modifier: Modifier) = BoxWithConstraints(modifier) {
+            // Phone: 2 x 6 upright, 4 x 2 sideways. Tablet: 3 x 6 upright, 4 x 4 beside the map.
+            val cols = when {
+                tablet -> if (landscape) 4 else 3
+                maxWidth > maxHeight -> 4
+                else -> 2
+            }
             // Every page uses the grid of page 1, so tiles keep their size when swiping.
             val rows = (pages.first().size.coerceAtLeast(1) + cols - 1) / cols
             HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 8.dp) { index ->
@@ -368,11 +386,21 @@ fun LiveScreen() {
             }
         }
 
+        when {
+            sideMap -> Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                tileGrid(Modifier.weight(0.62f).fillMaxSize())
+                rpmLoadMap(Modifier.weight(0.38f).fillMaxSize())
+            }
+            showMap -> rpmLoadMap(Modifier.weight(1f).fillMaxWidth())
+            else -> tileGrid(Modifier.weight(1f).fillMaxWidth())
+        }
+
         Spacer(Modifier.height(4.dp))
         PageSelector(
             pageCount = pages.size,
             current = pager.currentPage,
-            showMap = showMap,
+            showMap = showMap && !sideMap,
+            mapPill = !sideMap,
             onPage = { i -> showMap = false; scope.launch { pager.animateScrollToPage(i) } },
             onMap = { showMap = !showMap },
         )
@@ -623,7 +651,7 @@ private fun DevicePickerDialog(onDismiss: () -> Unit, btOn: Boolean, onEnableBlu
  * or the RPM × load map. The pages can also be swiped.
  */
 @Composable
-private fun PageSelector(pageCount: Int, current: Int, showMap: Boolean, onPage: (Int) -> Unit, onMap: () -> Unit) {
+private fun PageSelector(pageCount: Int, current: Int, showMap: Boolean, mapPill: Boolean, onPage: (Int) -> Unit, onMap: () -> Unit) {
     @Composable
     fun Pill(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
         val shape = RoundedCornerShape(8.dp)
@@ -644,7 +672,8 @@ private fun PageSelector(pageCount: Int, current: Int, showMap: Boolean, onPage:
         for (i in 0 until pageCount) {
             Pill(if (pageCount == 1) "Tiles" else "${i + 1}/$pageCount", selected = !showMap && i == current, modifier = Modifier.weight(1f)) { onPage(i) }
         }
-        Pill("Map", selected = showMap, modifier = Modifier.weight(1f), onClick = onMap)
+        // The map is always beside the tiles on a tablet held sideways: no button for it.
+        if (mapPill) Pill("Map", selected = showMap, modifier = Modifier.weight(1f), onClick = onMap)
     }
 }
 
