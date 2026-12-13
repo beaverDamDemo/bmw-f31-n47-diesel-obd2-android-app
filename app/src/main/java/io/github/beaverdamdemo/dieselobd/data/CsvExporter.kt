@@ -26,7 +26,7 @@ object CsvExporter {
      * Explanation block at the top of the file. Every line starts with "#" and contains no
      * commas, so Excel shows each line in a single cell and pandas skips it with comment="#".
      */
-    fun legend(samples: List<Sample>, ride: Ride? = null): String {
+    fun legend(samples: List<Sample>, ride: Ride? = null, car: Car? = null): String {
         val sb = StringBuilder()
         fun line(s: String) = sb.append("# ").append(s.replace(',', ';')).append('\n')
         fun describe(d: ValueDoc, note: String = "") =
@@ -34,6 +34,7 @@ object CsvExporter {
 
         val started = ride?.let { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it.startMs)) }
         line("DieselScope ride export" + (ride?.let { " – ride ${it.id} started $started" } ?: ""))
+        car?.let { line("Car: ${it.label}" + (it.vin?.let { v -> " (VIN $v)" } ?: "")) }
         line("The data table starts below these '#' lines: one row per sample (2 per second). Empty cell = no value at that moment.")
         line("Python: pandas.read_csv(path; comment='#')")
         line("Gear changes: rows where gear_shift is 1 (up) or -1 (down). pandas: df[df.gear_shift != 0]")
@@ -54,10 +55,10 @@ object CsvExporter {
         return sb.toString()
     }
 
-    fun toCsv(samples: List<Sample>, ride: Ride? = null): String {
+    fun toCsv(samples: List<Sample>, ride: Ride? = null, car: Car? = null): String {
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", Locale.US)
         val t0 = samples.firstOrNull()?.tMs ?: 0L
-        val sb = StringBuilder(BOM).append(legend(samples, ride)).append(header()).append('\n')
+        val sb = StringBuilder(BOM).append(legend(samples, ride, car)).append(header()).append('\n')
         for (s in samples) {
             val cells = mutableListOf(
                 iso.format(Date(s.tMs)),
@@ -88,17 +89,17 @@ object CsvExporter {
      * Writes the ride CSV to a location the user picked in the system "Save as" screen
      * (phone storage, Google Drive, …). The provider app (e.g. Drive) does the upload.
      */
-    fun writeTo(context: Context, uri: Uri, ride: Ride, samples: List<Sample>) {
+    fun writeTo(context: Context, uri: Uri, ride: Ride, samples: List<Sample>, car: Car?) {
         val out = context.contentResolver.openOutputStream(uri, "wt")
             ?: throw IOException("Could not open the chosen location for writing")
-        out.bufferedWriter(Charsets.UTF_8).use { it.write(toCsv(samples, ride)) }
+        out.bufferedWriter(Charsets.UTF_8).use { it.write(toCsv(samples, ride, car)) }
     }
 
     /** Writes the ride to a CSV file in the cache and returns a share intent for it. */
-    fun shareIntent(context: Context, ride: Ride, samples: List<Sample>): Intent {
+    fun shareIntent(context: Context, ride: Ride, samples: List<Sample>, car: Car?): Intent {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, fileName(ride))
-        file.writeText(toCsv(samples, ride))
+        file.writeText(toCsv(samples, ride, car))
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"

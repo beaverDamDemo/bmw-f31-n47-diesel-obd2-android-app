@@ -22,7 +22,8 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.beaverdamdemo.dieselobd.data.ClimbLog
-import io.github.beaverdamdemo.dieselobd.data.HillComparison
+import io.github.beaverdamdemo.dieselobd.data.CarIdentity
+import io.github.beaverdamdemo.dieselobd.data.CarLog
 import io.github.beaverdamdemo.dieselobd.data.RideDatabase
 import io.github.beaverdamdemo.dieselobd.data.RideReview
 import io.github.beaverdamdemo.dieselobd.data.RpmLoadGrid
@@ -33,6 +34,7 @@ import io.github.beaverdamdemo.dieselobd.obd.BmwUds
 import io.github.beaverdamdemo.dieselobd.data.Sample
 import io.github.beaverdamdemo.dieselobd.debug.DebugLog
 import io.github.beaverdamdemo.dieselobd.drive.DriveSync
+import io.github.beaverdamdemo.dieselobd.obd.DemoTransport
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Diagnostics
 import io.github.beaverdamdemo.dieselobd.obd.DpfRegenDetector
@@ -86,6 +88,8 @@ data class ConnectionStatus(
     val engine: EngineType = EngineType.UNKNOWN,
     /** Vehicle identification number, if the car gives it (0902). */
     val vin: String? = null,
+    /** The car in the app's list of cars (see [io.github.beaverdamdemo.dieselobd.data.Car]); new rides are saved with it. */
+    val carId: Long? = null,
 )
 
 data class LiveValue(val value: Double, val timeMs: Long)
@@ -156,7 +160,6 @@ object ObdManager {
     private const val PREF_LAST_DEVICE_NAME = "last_device_name"
     private const val PREF_AUTO_CONNECT = "auto_connect"
     private const val PREF_AUTO_STOP_MIN = "auto_stop_min"
-    private const val PREF_CAR_MASS_KG = "car_mass_kg"
 
     /** Recording starts after this speed is held for [AUTO_START_HOLD_MS]. */
     private const val AUTO_START_KMH = 5.0
@@ -166,6 +169,13 @@ object ObdManager {
     /** Standing time kept at the end of an automatically stopped ride. */
     private const val KEEP_AFTER_STOP_MS = 10_000L
     val AUTO_STOP_CHOICES_MIN = listOf(1, 3, 5, 10)
+
+    /**
+     * The engine computer no longer answering for this long means the ignition was switched off:
+     * the ride ends at once. (Automatic start-stop at a red light keeps the ignition on, so the
+     * car keeps answering and the ride goes on.)
+     */
+    private const val IGNITION_OFF_MS = 4_000L
 
     /** In-session reconnect attempts after the link drops, before the session (and ride) ends. */
     private const val RECONNECT_TRIES = 5
@@ -288,10 +298,15 @@ object ObdManager {
         app = context.applicationContext
         db = RideDatabase(app)
         DriveSync.init(app, db)
-        scope.launch(Dispatchers.IO) { runCatching { db.repairUnfinishedRides() } }
+        scope.launch(Dispatchers.IO) {
+            runCatching { db.repairUnfinishedRides() }
+            // Rides from before cars were saved: work out their car from the recorded values.
+            runCatching { CarLog.ensureRideCars(db) }.onFailure { DebugLog.event("Linking rides to cars failed: ${it.message}") }
+            runCatching { CarLog.ensureTurbo(db) }.onFailure { DebugLog.event("Turbo check failed: ${it.message}") }
+            _ridesVersion.update { it + 1 }
+        }
         _autoConnect.value = prefs().getBoolean(PREF_AUTO_CONNECT, true)
         _autoStopMinutes.value = prefs().getInt(PREF_AUTO_STOP_MIN, 3)
-        _carMassKg.value = prefs().getInt(PREF_CAR_MASS_KG, HillComparison.DEFAULT_MASS_KG.toInt())
         scope.launch(Dispatchers.Main) {
             while (true) {
                 delay(1000)
@@ -319,13 +334,26 @@ object ObdManager {
     }
 
 
-    private val _carMassKg = MutableStateFlow(HillComparison.DEFAULT_MASS_KG.toInt())
-    /** Car + driver weight for the climb comparison's speed/height correction. */
-    val carMassKg: StateFlow<Int> = _carMassKg.asStateFlow()
+    /** When the engine computer last answered (wall clock), for [IGNITION_OFF_MS]. */
+    @Volatile private var lastEcuAnswerMs = 0L
 
-    fun setCarMassKg(kg: Int) {
-        prefs().edit().putInt(PREF_CAR_MASS_KG, kg).apply()
-        _carMassKg.value = kg
+    private val _pickedCarId = MutableStateFlow<Long?>(null)
+    /**
+     * The car the user switched to on the efficiency or climb screens (only offered with more than
+     * one car); null = automatic: the connected car, else the car of the latest ride.
+     */
+    val pickedCarId: StateFlow<Long?> = _pickedCarId.asStateFlow()
+
+    fun pickCar(id: Long) {
+        _pickedCarId.value = id
+    }
+
+    /** Car + driver weight of one car, for the climb comparison and efficiency map. */
+    fun setCarMass(carId: Long, kg: Int) {
+        scope.launch(Dispatchers.IO) {
+            db.setCarMass(carId, kg)
+            _ridesVersion.update { it + 1 }
+        }
     }
 
     fun setAutoStopMinutes(min: Int) {
@@ -489,6 +517,11 @@ object ObdManager {
                         supportedPids = e.supportedPids,
                         engine = e.engineType,
                         vin = e.vin,
+                        carId = runCatching {
+                            db.carFor(e.vin, e.engineType, demo = transport is DemoTransport).also { id ->
+                                if (CarIdentity.turboFromPids(e.supportedPids) == true) db.setCarTurbo(id, true)
+                            }
+                        }.onFailure { DebugLog.event("Car lookup failed: ${it.message}") }.getOrNull(),
                     )
                     DebugLog.setupDone()
                     DebugLog.event(
@@ -508,6 +541,12 @@ object ObdManager {
                     DebugLog.event("Session error: ${ex.javaClass.simpleName}: ${ex.message}")
                     elm = null
                     e.close()
+                    if (ex is IgnitionOffException) {
+                        // Engine switched off: end the ride where the car went quiet.
+                        if (_recording.value != null) stopRecording(trimAfterMs = ex.lastAnswerMs)
+                        endSession(ConnState.ERROR, ex.message ?: "Ignition off")
+                        return@launch
+                    }
                     // A dropped link (not "car stopped answering") gets a few quick retries so a
                     // short Bluetooth hiccup doesn't end the ride.
                     val linkLost = ex is ObdDisconnectedException || ex is IOException
@@ -718,13 +757,19 @@ object ObdManager {
         var cycle = 0L
         var reprobe = 0
         val failures = HashMap<String, Int>()
-        var emptyCycles = 0
+        lastEcuAnswerMs = System.currentTimeMillis()
+        fun checkIgnition() {
+            val quiet = System.currentTimeMillis() - lastEcuAnswerMs
+            if (quiet >= IGNITION_OFF_MS) throw IgnitionOffException(lastEcuAnswerMs)
+        }
         shiftDetector.reset()
         var hzWindowStart = SystemClock.elapsedRealtime()
         var hzCycles = 0
 
         while (currentCoroutineContext().isActive) {
             if (pausePolling.get() > 0) {
+                // A diagnostic read is using the link: its time doesn't count as silence.
+                lastEcuAnswerMs = System.currentTimeMillis()
                 delay(50)
                 continue
             }
@@ -742,7 +787,9 @@ object ObdManager {
                 if (v != null) {
                     failures[pid.key] = 0
                     updates[pid.key] = LiveValue(v, System.currentTimeMillis())
+                    lastEcuAnswerMs = System.currentTimeMillis()
                 } else {
+                    checkIgnition()
                     val n = (failures[pid.key] ?: 0) + 1
                     failures[pid.key] = n
                     if (n >= 20) {
@@ -759,6 +806,7 @@ object ObdManager {
                     val pid = candidates[reprobe++ % candidates.size]
                     val v = e.readPid(pid)
                     if (v != null) {
+                        lastEcuAnswerMs = System.currentTimeMillis()
                         _pidInfo.update { it + (pid.key to PidInfo(PidState.WORKING)) }
                         updates[pid.key] = LiveValue(v, System.currentTimeMillis())
                     }
@@ -770,11 +818,9 @@ object ObdManager {
 
             updates[Pids.COOLANT.key]?.let { trackWarmup(it.value) }
 
-            if (updates.isEmpty()) {
-                emptyCycles++
-                if (emptyCycles >= 20) throw ObdException("Car stopped answering (ignition off?)")
-            } else {
-                emptyCycles = 0
+            // Voltage comes from the adapter itself, not the car, so it doesn't count as an answer.
+            if (updates.keys.all { it == DerivedKeys.VOLTAGE }) checkIgnition()
+            if (updates.isNotEmpty()) {
                 _live.update { old ->
                     val merged = old + updates
                     // Pressures above atmosphere (the car reports MAP and commanded boost absolute, in bar).
@@ -980,7 +1026,7 @@ object ObdManager {
         pendingShifts.clear()
         _finishedRide.value = null
         recordJob = scope.launch(Dispatchers.IO) {
-            val rideId = db.startRide(start, _connection.value.device)
+            val rideId = db.startRide(start, _connection.value.device, _connection.value.carId)
             _recording.value = RecordingStatus(rideId, start, 0, 0.0)
             _ridesVersion.update { it + 1 }
             DebugLog.event("Recording started: ride $rideId")
@@ -1065,6 +1111,8 @@ object ObdManager {
                         .onFailure { DebugLog.event("Climb detection failed: ${it.message}") }
                     if (count > 0) runCatching { ClimbLog.updateEfficiency(db, rideId) }
                         .onFailure { DebugLog.event("Efficiency map update failed: ${it.message}") }
+                    if (count > 0) runCatching { CarLog.updateTurbo(db, rideId) }
+                        .onFailure { DebugLog.event("Turbo check failed: ${it.message}") }
                     if (count > 0) {
                         val review = runCatching { RideReview.from(db.samples(rideId)) }.getOrNull()
                         val done = FinishedRide(rideId, endMs - start, distanceKm, count, shifts, review)
@@ -1081,6 +1129,8 @@ object ObdManager {
      * standing still that triggered it).
      */
     private fun stopRecording(trimAfterMs: Long? = null) {
+        // Already stopping (e.g. engine off, then the session ends): keep the first stop's trim.
+        if (recordJob?.isCancelled == true) return
         _recording.value?.let { DebugLog.event("Recording stopped: ride ${it.rideId}, ${it.samples} samples, %.1f km".format(it.distanceKm)) }
         movingSinceMs = null
         trimRideAfterMs = trimAfterMs
@@ -1207,3 +1257,7 @@ object ObdManager {
         }.onFailure { Log.w(TAG, "Could not start foreground service", it) }
     }
 }
+
+/** The car stopped answering: ignition off. [lastAnswerMs] = its last answer, where the ride ends. */
+private class IgnitionOffException(val lastAnswerMs: Long) :
+    ObdException("Engine off – the car stopped answering")

@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.beaverdamdemo.dieselobd.ObdManager
+import io.github.beaverdamdemo.dieselobd.data.Car
 import io.github.beaverdamdemo.dieselobd.data.ClimbAnalysis
 import io.github.beaverdamdemo.dieselobd.data.ClimbDetector
 import io.github.beaverdamdemo.dieselobd.data.ClimbLog
@@ -75,6 +76,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var ride by remember { mutableStateOf<Ride?>(null) }
+    var car by remember { mutableStateOf<Car?>(null) }
     var samples by remember { mutableStateOf<List<Sample>?>(null) }
     var review by remember { mutableStateOf<RideReview?>(null) }
     var rpmLoad by remember { mutableStateOf<RpmLoadGrid?>(null) }
@@ -96,7 +98,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
         saving = true
         scope.launch {
             val error = withContext(Dispatchers.IO) {
-                runCatching { CsvExporter.writeTo(context, uri, r, s) }.exceptionOrNull()
+                runCatching { CsvExporter.writeTo(context, uri, r, s, car) }.exceptionOrNull()
             }
             saving = false
             Toast.makeText(
@@ -110,6 +112,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
     LaunchedEffect(rideId) {
         withContext(Dispatchers.IO) {
             ride = ObdManager.db.ride(rideId)
+            car = ObdManager.db.car(ride?.carId)
             samples = ObdManager.db.samples(rideId)
             review = samples?.let { RideReview.from(it) }
             rpmLoad = samples?.let { RpmLoadGrid.fromSamples(it) }
@@ -140,6 +143,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
                 fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
             )
         }
+        car?.let { Text(it.label, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
         Text(
             "Duration %s  •  %.1f km  •  max %s km/h  •  max %s rpm  •  %d samples".format(
                 formatDuration(r.durationMs), r.distanceKm,
@@ -164,7 +168,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 scope.launch {
-                    val intent = withContext(Dispatchers.IO) { CsvExporter.shareIntent(context, r, s) }
+                    val intent = withContext(Dispatchers.IO) { CsvExporter.shareIntent(context, r, s, car) }
                     context.startActivity(intent)
                 }
             }, enabled = s.isNotEmpty()) { Text("Share CSV") }

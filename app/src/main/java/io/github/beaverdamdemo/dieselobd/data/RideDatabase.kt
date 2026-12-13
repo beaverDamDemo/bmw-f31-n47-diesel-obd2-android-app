@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
+import io.github.beaverdamdemo.dieselobd.obd.EngineType
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.obd.SAMPLE_VALUE_KEYS
 
@@ -18,12 +19,14 @@ data class Ride(
     val maxSpeed: Double?,
     val maxRpm: Double?,
     val device: String,
+    /** The car it was recorded in (see [Car]); null only until [CarLog.ensureRideCars] ran. */
+    val carId: Long? = null,
 ) {
     val durationMs: Long get() = (endMs ?: System.currentTimeMillis()) - startMs
 }
 
 /** A climb as stored: which ride, which hill (null = no GPS to match it). */
-data class StoredClimb(val id: Long, val rideId: Long, val hillId: Long?, val stats: ClimbStats)
+data class StoredClimb(val id: Long, val rideId: Long, val hillId: Long?, val stats: ClimbStats, val carId: Long? = null)
 
 data class Sample(
     val tMs: Long,
@@ -85,6 +88,25 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
             if ("climbs_v" !in cols) db.execSQL("ALTER TABLE rides ADD COLUMN climbs_v INTEGER NOT NULL DEFAULT 0")
             if ("eff_v" !in cols) db.execSQL("ALTER TABLE rides ADD COLUMN eff_v INTEGER NOT NULL DEFAULT 0")
         }
+        // v11: the cars rides were recorded in.
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS cars (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                vin TEXT,
+                engine INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                mass_kg INTEGER,
+                turbo INTEGER
+            )"""
+        )
+        db.rawQuery("PRAGMA table_info(cars)", null).use { c ->
+            val cols = buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            if ("turbo" !in cols) db.execSQL("ALTER TABLE cars ADD COLUMN turbo INTEGER")
+        }
+        db.rawQuery("PRAGMA table_info(rides)", null).use { c ->
+            val cols = buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            if ("car_id" !in cols) db.execSQL("ALTER TABLE rides ADD COLUMN car_id INTEGER")
+        }
         // v10: efficiency map sums per ride and RPM × load cell (see EfficiencyMap).
         db.execSQL(
             """CREATE TABLE IF NOT EXISTS eff_cells (
@@ -94,6 +116,101 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
             )"""
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_eff_ride ON eff_cells(ride_id)")
+    }
+
+    // ------------------------------------------------------------------ cars
+
+    private fun readCars(where: String = "", args: Array<String>? = null): List<Car> = readableDatabase.rawQuery(
+        "SELECT id, vin, engine, mass_kg, turbo FROM cars $where ORDER BY id", args,
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(
+                Car(
+                    id = c.getLong(0),
+                    vin = c.getString(1),
+                    engine = EngineType.entries.getOrElse(c.getInt(2)) { EngineType.UNKNOWN },
+                    massKg = if (c.isNull(3)) null else c.getInt(3),
+                    turbo = if (c.isNull(4)) null else c.getInt(4) != 0,
+                )
+            )
+        }
+    }
+
+    fun cars(): List<Car> = readCars()
+
+    fun car(id: Long?): Car? = id?.let { readCars("WHERE id = ?", arrayOf(it.toString())).firstOrNull() }
+
+    /**
+     * The car with this VIN (or, without a VIN, the one known only by its engine type),
+     * created on first sight. A car first known only from older rides (no VIN, same engine)
+     * gets the VIN the first time the real car connects, so its rides stay together.
+     */
+    @Synchronized
+    fun carFor(vin: String?, engine: EngineType, demo: Boolean = false): Long {
+        val db = writableDatabase
+        fun find(sql: String, vararg args: String): Long? =
+            db.rawQuery(sql, arrayOf(*args)).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        val noVin = "SELECT id FROM cars WHERE vin IS NULL AND engine = ? ORDER BY id LIMIT 1"
+        if (vin != null) {
+            find("SELECT id FROM cars WHERE vin = ?", vin)?.let { return it }
+            if (!demo) {
+                find(noVin, engine.ordinal.toString())?.let { id ->
+                    db.execSQL("UPDATE cars SET vin = ? WHERE id = ?", arrayOf<Any>(vin, id))
+                    return id
+                }
+            }
+        } else {
+            find(noVin, engine.ordinal.toString())?.let { return it }
+        }
+        return db.insert("cars", null, ContentValues().apply {
+            vin?.let { put("vin", it) }
+            put("engine", engine.ordinal)
+            // Kept for older databases (NOT NULL); the app shows [Car.label] instead.
+            put("name", CarIdentity.label(vin, engine, null))
+        })
+    }
+
+    fun setCarMass(id: Long, kg: Int) {
+        writableDatabase.execSQL("UPDATE cars SET mass_kg = ? WHERE id = ?", arrayOf<Any>(kg, id))
+    }
+
+    fun setCarTurbo(id: Long, turbo: Boolean) {
+        writableDatabase.execSQL("UPDATE cars SET turbo = ? WHERE id = ?", arrayOf<Any>(if (turbo) 1 else 0, id))
+    }
+
+    /** Finished rides of a car, newest first. */
+    fun rideIdsOfCar(carId: Long): List<Long> = readableDatabase.rawQuery(
+        "SELECT id FROM rides WHERE car_id = ? AND end_ms IS NOT NULL ORDER BY start_ms DESC", arrayOf(carId.toString()),
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+
+    /** Car of the most recent ride, if any. */
+    fun latestRideCar(): Long? = readableDatabase.rawQuery(
+        "SELECT car_id FROM rides WHERE car_id IS NOT NULL ORDER BY start_ms DESC LIMIT 1", null,
+    ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+
+    /** Highest boost of a ride (null = no boost values) and how many samples had boost at 85 %+ engine load. */
+    fun boostStats(rideId: Long): Pair<Double?, Int> = readableDatabase.rawQuery(
+        "SELECT MAX(v_boost), SUM(CASE WHEN v_boost IS NOT NULL AND v_load >= 85 THEN 1 ELSE 0 END) FROM samples WHERE ride_id = ?",
+        arrayOf(rideId.toString()),
+    ).use { c -> if (c.moveToFirst()) (if (c.isNull(0)) null else c.getDouble(0)) to c.getInt(1) else null to 0 }
+
+    /** Rides not linked to a car yet: (id, adapter name). */
+    fun ridesWithoutCar(): List<Pair<Long, String>> =
+        readableDatabase.rawQuery("SELECT id, device FROM rides WHERE car_id IS NULL AND end_ms IS NOT NULL", null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0) to (c.getString(1) ?: "")) }
+        }
+
+    fun setRideCar(rideId: Long, carId: Long) {
+        writableDatabase.execSQL("UPDATE rides SET car_id = ? WHERE id = ?", arrayOf<Any>(carId, rideId))
+    }
+
+    /** How many samples of a ride have each of [keys] (to tell diesel from petrol). */
+    fun valueCounts(rideId: Long, keys: List<String>): Map<String, Int> {
+        val known = keys.filter { it in SAMPLE_VALUE_KEYS }
+        if (known.isEmpty()) return emptyMap()
+        return readableDatabase.rawQuery(
+            "SELECT ${known.joinToString { "COUNT(v_$it)" }} FROM samples WHERE ride_id = ?", arrayOf(rideId.toString()),
+        ).use { c -> if (c.moveToFirst()) known.withIndex().associate { (i, k) -> k to c.getInt(i) } else emptyMap() }
     }
 
     // ------------------------------------------------------------------ efficiency map
@@ -126,12 +243,19 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
     }
 
-    /** The efficiency map over all rides together. */
-    fun efficiencyTotal(): EfficiencyMap {
+    /** Cars that have efficiency data. */
+    fun carsWithEfficiency(): Set<Long> = readableDatabase.rawQuery(
+        "SELECT DISTINCT rides.car_id FROM eff_cells JOIN rides ON rides.id = eff_cells.ride_id WHERE rides.car_id IS NOT NULL", null,
+    ).use { c -> buildSet { while (c.moveToNext()) add(c.getLong(0)) } }
+
+    /** The efficiency map over all rides of one car. */
+    fun efficiencyTotal(carId: Long): EfficiencyMap {
         val f = EfficiencyMap.FIELDS
         val sums = DoubleArray(EfficiencyMap.CELLS * f)
         readableDatabase.rawQuery(
-            "SELECT cell, ${(0 until f).joinToString { "SUM(f$it)" }} FROM eff_cells GROUP BY cell", null,
+            "SELECT cell, ${(0 until f).joinToString { "SUM(f$it)" }} FROM eff_cells " +
+                "WHERE ride_id IN (SELECT id FROM rides WHERE car_id = ?) GROUP BY cell",
+            arrayOf(carId.toString()),
         ).use { c ->
             while (c.moveToNext()) {
                 val cell = c.getInt(0)
@@ -174,10 +298,11 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         db.setForeignKeyConstraintsEnabled(true)
     }
 
-    fun startRide(startMs: Long, device: String): Long =
+    fun startRide(startMs: Long, device: String, carId: Long?): Long =
         writableDatabase.insert("rides", null, ContentValues().apply {
             put("start_ms", startMs)
             put("device", device)
+            carId?.let { put("car_id", it) }
         })
 
     fun insertSamples(rideId: Long, samples: List<Sample>) {
@@ -247,7 +372,7 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
     }
 
     fun rides(): List<Ride> = readableDatabase.rawQuery(
-        "SELECT id, start_ms, end_ms, sample_count, distance_km, max_speed, max_rpm, device FROM rides ORDER BY start_ms DESC",
+        "SELECT id, start_ms, end_ms, sample_count, distance_km, max_speed, max_rpm, device, car_id FROM rides ORDER BY start_ms DESC",
         null,
     ).use { c ->
         buildList {
@@ -261,6 +386,7 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
                     maxSpeed = c.doubleOrNull(5),
                     maxRpm = c.doubleOrNull(6),
                     device = c.getString(7) ?: "",
+                    carId = c.longOrNull(8),
                 )
             )
         }
@@ -330,8 +456,9 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
 
     /** All stored climbs, newest first; or only those of [rideId]. */
     fun climbs(rideId: Long? = null): List<StoredClimb> = readableDatabase.rawQuery(
-        "SELECT id, ride_id, hill_id, ${CLIMB_COLUMNS.joinToString()} FROM climbs" +
-            (if (rideId != null) " WHERE ride_id = ?" else "") + " ORDER BY start_ms DESC",
+        "SELECT climbs.id, climbs.ride_id, climbs.hill_id, ${CLIMB_COLUMNS.joinToString { "climbs.$it" }}, rides.car_id " +
+            "FROM climbs LEFT JOIN rides ON rides.id = climbs.ride_id" +
+            (if (rideId != null) " WHERE climbs.ride_id = ?" else "") + " ORDER BY climbs.start_ms DESC",
         if (rideId != null) arrayOf(rideId.toString()) else null,
     ).use { c ->
         buildList {
@@ -343,6 +470,7 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
                         id = c.getLong(0),
                         rideId = c.getLong(1),
                         hillId = c.longOrNull(2),
+                        carId = c.longOrNull(3 + CLIMB_COLUMNS.size),
                         stats = ClimbStats(
                             startMs = l("start_ms"), endMs = l("end_ms"),
                             gainM = d("gain_m") ?: 0.0, lengthM = d("length_m") ?: 0.0,
@@ -420,6 +548,6 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
 
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 10 // 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
+        const val VERSION = 11 // 11: cars, rides.car_id; 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
     }
 }

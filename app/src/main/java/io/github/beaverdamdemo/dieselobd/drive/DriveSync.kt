@@ -147,7 +147,7 @@ object DriveSync {
             val k = key(ride)
             // Uploaded before but not remembered (e.g. app data cleared)? Then just remember it.
             if (DriveRest.findTagged(token, folder, PROP_RIDE, k) == null) {
-                val csv = CsvExporter.toCsv(db.samples(ride.id), ride)
+                val csv = CsvExporter.toCsv(db.samples(ride.id), ride, db.car(ride.carId))
                 DriveRest.upload(
                     token, folder, CsvExporter.fileName(ride), "text/csv",
                     csv.toByteArray(Charsets.UTF_8), mapOf(PROP_RIDE to k),

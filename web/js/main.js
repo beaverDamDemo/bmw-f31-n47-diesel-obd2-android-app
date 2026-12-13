@@ -96,7 +96,8 @@
     el.another.hidden = false;
     const { title, sub } = rideTitle();
     el.title.textContent = title;
-    el.sub.textContent = `${sub} · ${ride.fileName}`;
+    el.sub.textContent = [ride.car?.label, sub, ride.fileName].filter(Boolean).join(" · ");
+    el.sub.title = ride.car?.vin ? `VIN ${ride.car.vin}` : "";
     showReview();
     document.title = `${title} – DieselScope`;
 

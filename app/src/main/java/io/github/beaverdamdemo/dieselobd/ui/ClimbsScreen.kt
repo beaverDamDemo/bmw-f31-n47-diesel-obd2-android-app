@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.beaverdamdemo.dieselobd.ObdManager
+import io.github.beaverdamdemo.dieselobd.data.Car
 import io.github.beaverdamdemo.dieselobd.data.ClimbLog
 import io.github.beaverdamdemo.dieselobd.data.ClimbStats
 import io.github.beaverdamdemo.dieselobd.data.HillComparison
@@ -68,18 +69,24 @@ fun ClimbsList(onOpenRide: (Long) -> Unit, onOpenHill: (Long) -> Unit) {
     val version by ObdManager.ridesVersion.collectAsStateWithLifecycle()
     var climbs by remember { mutableStateOf<List<StoredClimb>?>(null) }
     var names by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
-    val massKg by ObdManager.carMassKg.collectAsStateWithLifecycle()
+    var cars by remember { mutableStateOf<List<Car>>(emptyList()) }
 
     LaunchedEffect(version) {
         withContext(Dispatchers.IO) {
             // Rides recorded before the climb log existed are analysed the first time.
             ClimbLog.ensureAll(ObdManager.db, skipRideId = ObdManager.recording.value?.rideId)
-            climbs = ObdManager.db.climbs()
+            val all = ObdManager.db.climbs()
+            val ids = all.mapNotNull { it.carId }.toSet()
+            cars = ObdManager.db.cars().filter { it.id in ids }
+            climbs = all
             names = ObdManager.db.hillNames()
         }
     }
 
-    val list = climbs
+    // One car at a time: its climbs and its weight for the ranking.
+    val car = rememberShownCar(cars, climbs?.firstOrNull { it.carId != null }?.carId)
+    val list = climbs?.let { all -> if (car == null) all else all.filter { it.carId == car.id } }
+    val massKg = car?.massOrDefault ?: HillComparison.DEFAULT_MASS_KG.toInt()
     when {
         list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Looking for climbs in your rides…") }
         list.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -98,6 +105,7 @@ fun ClimbsList(onOpenRide: (Long) -> Unit, onOpenHill: (Long) -> Unit) {
                 compareBy<Map.Entry<Long?, List<StoredClimb>>> { it.key == null }.thenByDescending { e -> e.value.maxOf { it.stats.startMs } }
             )
             LazyColumn(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (car != null && cars.size > 1) item(key = "car") { CarBar(cars, car) }
                 for ((hillId, attempts) in groups) {
                     item(key = "hill-$hillId") {
                         val name = hillId?.let { names[it] } ?: "Climbs without GPS position"

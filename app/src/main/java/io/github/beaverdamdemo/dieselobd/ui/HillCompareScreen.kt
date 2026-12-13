@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.beaverdamdemo.dieselobd.ObdManager
 import io.github.beaverdamdemo.dieselobd.data.Attempt
+import io.github.beaverdamdemo.dieselobd.data.Car
 import io.github.beaverdamdemo.dieselobd.data.HillComparison
 import io.github.beaverdamdemo.dieselobd.data.StoredClimb
 import kotlinx.coroutines.Dispatchers
@@ -65,27 +66,35 @@ private fun secs(s: Double) = formatDuration((s * 1000).toLong())
 fun HillCompareScreen(hillId: Long, onBack: () -> Unit, onOpenRide: (Long) -> Unit) {
     BackHandler(onBack = onBack)
     val version by ObdManager.ridesVersion.collectAsStateWithLifecycle()
-    val massKg by ObdManager.carMassKg.collectAsStateWithLifecycle()
     var climbs by remember { mutableStateOf<List<StoredClimb>?>(null) }
+    var cars by remember { mutableStateOf<List<Car>>(emptyList()) }
+    var latestCar by remember { mutableStateOf<Long?>(null) }
     var name by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
     var renaming by remember { mutableStateOf(false) }
-    var editingMass by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(hillId, version, reload) {
         withContext(Dispatchers.IO) {
-            climbs = ObdManager.db.climbs().filter { it.hillId == hillId }
+            val all = ObdManager.db.climbs().filter { it.hillId == hillId }
+            val ids = all.mapNotNull { it.carId }.toSet()
+            cars = ObdManager.db.cars().filter { it.id in ids }
+            latestCar = all.firstOrNull { it.carId != null }?.carId
+            climbs = all
             name = ObdManager.db.hillNames()[hillId] ?: "Hill"
         }
     }
 
-    val list = climbs
-    if (list == null) {
+    // Attempts of one car only: a lighter or stronger car would make the ranking meaningless.
+    val car = rememberShownCar(cars, latestCar)
+    val all = climbs
+    if (all == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Loading…") }
         return
     }
+    val list = if (car == null) all else all.filter { it.carId == car.id }
+    val massKg = car?.massOrDefault ?: HillComparison.DEFAULT_MASS_KG.toInt()
     val cmp = remember(list, massKg) { HillComparison(list, massKg.toDouble()) }
     val byFuel = cmp.byFuel
     val anyFuel = cmp.attempts.any { it.stats.fuelMl != null }
@@ -116,20 +125,17 @@ fun HillCompareScreen(hillId: Long, onBack: () -> Unit, onOpenRide: (Long) -> Un
 
         // What is being compared.
         Column(Modifier.fillMaxWidth().panel(10.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            car?.let { CarBar(cars, it, showWeight = byFuel) }
             if (byFuel) {
                 Text(
                     "Ranked by adjusted fuel: what each attempt would have used with the same speed at the bottom and the top, " +
                         "and the hill's typical height. Entering fast and leaving slow is free energy, so raw fuel isn't fair.",
                     fontSize = 12.sp,
                 )
-                Text(
-                    "Car + driver weight: $massKg kg  (change)",
-                    fontSize = 12.sp, color = AppColors.Accent, modifier = Modifier.clickable { editingMass = true },
-                )
             } else {
                 Text(
                     if (anyFuel) "Some attempts have no fuel data, so they are ranked by time."
-                    else "This car gives no fuel data (e.g. the BMW), so attempts are ranked by time. With the Polo they are ranked by fuel.",
+                    else "This car doesn't report its fuel use, so attempts are ranked by time.",
                     fontSize = 12.sp,
                 )
             }
@@ -213,14 +219,12 @@ fun HillCompareScreen(hillId: Long, onBack: () -> Unit, onOpenRide: (Long) -> Un
             dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
         )
     }
-
-    if (editingMass) CarMassDialog(massKg) { editingMass = false }
 }
 
 /** Edits the car + driver weight used by the climb comparison and the efficiency map. */
 @Composable
-fun CarMassDialog(massKg: Int, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf(massKg.toString()) }
+fun CarMassDialog(car: Car, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(car.massOrDefault.toString()) }
     val kg = text.trim().toIntOrNull()?.takeIf { it in 500..4000 }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -228,8 +232,8 @@ fun CarMassDialog(massKg: Int, onDismiss: () -> Unit) {
         text = {
             Column {
                 Text(
-                    "Used to work out the energy needed to climb and speed up (climb comparison, efficiency map). " +
-                        "A 2012 Polo 1.2 TSI weighs about 1100 kg empty; add driver, passengers and luggage.",
+                    "${car.label}. Used to work out the energy needed to climb and speed up (climb comparison, efficiency map). " +
+                        "A small car weighs about 1100 kg empty, a mid-size estate about 1500–1700 kg; add driver, passengers and luggage.",
                     fontSize = 13.sp,
                 )
                 OutlinedTextField(
@@ -241,7 +245,7 @@ fun CarMassDialog(massKg: Int, onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(enabled = kg != null, onClick = {
-                kg?.let { ObdManager.setCarMassKg(it) }
+                kg?.let { ObdManager.setCarMass(car.id, it) }
                 onDismiss()
             }) { Text("Save") }
         },

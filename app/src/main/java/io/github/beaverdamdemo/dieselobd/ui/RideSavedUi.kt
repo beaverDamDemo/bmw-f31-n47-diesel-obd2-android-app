@@ -50,7 +50,7 @@ fun RideSavedDialog(onOpenRide: (Long) -> Unit) {
             val error = withContext(Dispatchers.IO) {
                 runCatching {
                     val ride = ObdManager.db.ride(rideId) ?: error("Ride not found")
-                    CsvExporter.writeTo(context, uri, ride, ObdManager.db.samples(rideId))
+                    CsvExporter.writeTo(context, uri, ride, ObdManager.db.samples(rideId), ObdManager.db.car(ride.carId))
                 }.exceptionOrNull()
             }
             saving = false

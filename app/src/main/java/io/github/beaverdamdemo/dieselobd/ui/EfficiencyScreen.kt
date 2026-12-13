@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,8 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.beaverdamdemo.dieselobd.ObdManager
+import io.github.beaverdamdemo.dieselobd.data.Car
 import io.github.beaverdamdemo.dieselobd.data.ClimbLog
 import io.github.beaverdamdemo.dieselobd.data.EfficiencyMap
+import io.github.beaverdamdemo.dieselobd.data.HillComparison
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -48,30 +51,42 @@ private fun effColor(e: Double): Color = heat((1 - ((e - LOW) / (HIGH - LOW))).t
 
 /**
  * Rides tab → Efficiency: where the engine turns fuel into motion best, over all rides with
- * fuel data (the Polo; the BMW gives none). Each RPM × load cell is coloured by work at the
+ * fuel data (one car at a time). Each RPM × load cell is coloured by work at the
  * wheels ÷ fuel energy; cells with less than a minute of data stay empty.
  */
 @Composable
 fun EfficiencyScreen() {
     val version by ObdManager.ridesVersion.collectAsStateWithLifecycle()
-    val massKg by ObdManager.carMassKg.collectAsStateWithLifecycle()
+    var cars by remember { mutableStateOf<List<Car>?>(null) }
+    var latestCar by remember { mutableStateOf<Long?>(null) }
+    var loaded by remember { mutableIntStateOf(0) }
     var map by remember { mutableStateOf<EfficiencyMap?>(null) }
     var selected by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var editingMass by remember { mutableStateOf(false) }
 
     LaunchedEffect(version) {
         withContext(Dispatchers.IO) {
             // Rides recorded before the map existed are added the first time.
             ClimbLog.ensureEfficiency(ObdManager.db, skipRideId = ObdManager.recording.value?.rideId)
-            map = ObdManager.db.efficiencyTotal()
+            val withData = ObdManager.db.carsWithEfficiency()
+            latestCar = ObdManager.db.latestRideCar()
+            cars = ObdManager.db.cars().filter { it.id in withData }
         }
+        loaded++
+    }
+    // One car at a time: engines differ, so mixing them would blur the map.
+    val car = rememberShownCar(cars.orEmpty(), latestCar)
+    LaunchedEffect(loaded, car?.id) {
+        val id = car?.id
+        map = if (id == null) EfficiencyMap() else withContext(Dispatchers.IO) { ObdManager.db.efficiencyTotal(id) }
+        selected = null
     }
 
     val m = map
-    if (m == null) {
+    if (cars == null || m == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Going through your rides…") }
         return
     }
+    val massKg = car?.massOrDefault ?: HillComparison.DEFAULT_MASS_KG.toInt()
     val mass = massKg.toDouble()
     val ranked = remember(m, mass) { m.ranked(mass) }
 
@@ -90,16 +105,13 @@ fun EfficiencyScreen() {
                     "which cells are better than others is what to look at.",
                 fontSize = 12.sp, color = AppColors.Dim,
             )
-            Text(
-                "Car + driver weight: $massKg kg  (change)",
-                fontSize = 12.sp, color = AppColors.Accent, modifier = Modifier.clickable { editingMass = true },
-            )
+            car?.let { CarBar(cars.orEmpty(), it, showWeight = true) }
         }
 
         if (m.totalS <= 0) {
             Text(
-                "No data yet. The map fills from rides with fuel data and altitude – a petrol car like the Polo, " +
-                    "with GPS or the phone's barometer. The BMW gives no fuel data over standard OBD2.",
+                "No data yet. The map fills from rides where the car reports its fuel use and the height is known " +
+                    "(GPS or the phone's barometer). Most petrol cars report fuel use; many diesels don't over standard OBD2.",
                 color = AppColors.Dim, modifier = Modifier.padding(8.dp),
             )
         } else {
@@ -144,8 +156,6 @@ fun EfficiencyScreen() {
             }
         }
     }
-
-    if (editingMass) CarMassDialog(massKg) { editingMass = false }
 }
 
 @Composable

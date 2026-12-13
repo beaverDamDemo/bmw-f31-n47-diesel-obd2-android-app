@@ -93,9 +93,13 @@ private fun RideList(onOpen: (Long) -> Unit) {
     val version by ObdManager.ridesVersion.collectAsStateWithLifecycle()
     val recording by ObdManager.recording.collectAsStateWithLifecycle()
     var rides by remember { mutableStateOf<List<Ride>?>(null) }
+    var carLabels by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
 
     LaunchedEffect(version) {
-        rides = withContext(Dispatchers.IO) { ObdManager.db.rides() }
+        rides = withContext(Dispatchers.IO) {
+            carLabels = ObdManager.db.cars().associate { it.id to it.label }
+            ObdManager.db.rides()
+        }
     }
 
     val list = rides
@@ -131,7 +135,9 @@ private fun RideList(onOpen: (Long) -> Unit) {
                             ),
                             fontSize = 13.sp, color = AppColors.Dim,
                         )
-                        if (ride.device.isNotEmpty()) Text(ride.device, fontSize = 11.sp, color = AppColors.Dim)
+                        // The car if known, else the adapter it was recorded with.
+                        (ride.carId?.let { carLabels[it] } ?: ride.device.takeIf { it.isNotEmpty() })
+                            ?.let { Text(it, fontSize = 11.sp, color = AppColors.Dim) }
                     }
                 }
             }
