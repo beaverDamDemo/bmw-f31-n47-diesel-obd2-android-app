@@ -280,6 +280,9 @@ private fun chooseExtras(info: Map<String, PidInfo>, engine: EngineType, page: L
     return avail.filter { it.key !in onPage }.take(EXTRA_COUNT).sortedWith(logical)
 }
 
+/** What fills the Live tab: the value tiles, the RPM × load map or only a rev counter. */
+private enum class LiveView { TILES, MAP, RPM }
+
 @Composable
 fun LiveScreen() {
     val conn by ObdManager.connection.collectAsStateWithLifecycle()
@@ -310,7 +313,8 @@ fun LiveScreen() {
     val lastShift by ObdManager.lastShift.collectAsStateWithLifecycle()
     val dpf by ObdManager.dpfRegen.collectAsStateWithLifecycle()
     val rpmLoad by ObdManager.rpmLoad.collectAsStateWithLifecycle()
-    var showMap by rememberSaveable { mutableStateOf(false) }
+    val rpmStyle by ObdManager.rpmStyle.collectAsStateWithLifecycle()
+    var view by rememberSaveable { mutableStateOf(LiveView.TILES) }
     var showPicker by remember { mutableStateOf(false) }
     var infoKey by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -347,8 +351,12 @@ fun LiveScreen() {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp)) {
         val retryInS = retryAt?.let { ((it - now + 999) / 1000).coerceAtLeast(0) }
-        StatusBar(conn.state, conn.device, conn.message, conn.protocol, hz, gps.enabled, gps.hasFix, gps.accuracyM, btOn, retryInS)
-        Spacer(Modifier.height(4.dp))
+        // Only the rev counter while driving; without a connection the status and Connect stay visible.
+        val rpmOnly = view == LiveView.RPM && conn.state == ConnState.CONNECTED
+        if (!rpmOnly) {
+            StatusBar(conn.state, conn.device, conn.message, conn.protocol, hz, gps.enabled, gps.hasFix, gps.accuracyM, btOn, retryInS)
+            Spacer(Modifier.height(4.dp))
+        }
         if (conn.state == ConnState.CONNECTED || conn.reconnecting) DpfBanner(dpf, now)
 
         fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= 3_000 }?.value
@@ -387,11 +395,15 @@ fun LiveScreen() {
         }
 
         when {
+            view == LiveView.RPM -> RpmGauge(
+                fresh(Pids.RPM.key), engine, RpmStyle.byName(rpmStyle), { ObdManager.setRpmStyle(it.name) },
+                Modifier.weight(1f).fillMaxWidth(),
+            )
             sideMap -> Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 tileGrid(Modifier.weight(0.62f).fillMaxSize())
                 rpmLoadMap(Modifier.weight(0.38f).fillMaxSize())
             }
-            showMap -> rpmLoadMap(Modifier.weight(1f).fillMaxWidth())
+            view == LiveView.MAP -> rpmLoadMap(Modifier.weight(1f).fillMaxWidth())
             else -> tileGrid(Modifier.weight(1f).fillMaxWidth())
         }
 
@@ -399,11 +411,14 @@ fun LiveScreen() {
         PageSelector(
             pageCount = pages.size,
             current = pager.currentPage,
-            showMap = showMap && !sideMap,
+            // Beside the tiles the map is always there, so it is never the selected view.
+            view = if (sideMap && view == LiveView.MAP) LiveView.TILES else view,
             mapPill = !sideMap,
-            onPage = { i -> showMap = false; scope.launch { pager.animateScrollToPage(i) } },
-            onMap = { showMap = !showMap },
+            onPage = { i -> view = LiveView.TILES; scope.launch { pager.animateScrollToPage(i) } },
+            // Tapping the selected one again goes back to the tiles.
+            onView = { v -> view = if (view == v) LiveView.TILES else v },
         )
+        if (rpmOnly) return@Column
         Spacer(Modifier.height(4.dp))
         ExtrasLine(extras, live, now, warmupText(warmup, now, conn.state == ConnState.CONNECTED)) { infoKey = it }
         Spacer(Modifier.height(4.dp))
@@ -648,10 +663,10 @@ private fun DevicePickerDialog(onDismiss: () -> Unit, btOn: Boolean, onEnableBlu
 
 /**
  * Thin row to pick the Live page (1/3, 2/3, 3/3 – only as many as there are values for)
- * or the RPM × load map. The pages can also be swiped.
+ * the RPM × load map or the rev counter. The pages can also be swiped.
  */
 @Composable
-private fun PageSelector(pageCount: Int, current: Int, showMap: Boolean, mapPill: Boolean, onPage: (Int) -> Unit, onMap: () -> Unit) {
+private fun PageSelector(pageCount: Int, current: Int, view: LiveView, mapPill: Boolean, onPage: (Int) -> Unit, onView: (LiveView) -> Unit) {
     @Composable
     fun Pill(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
         val shape = RoundedCornerShape(8.dp)
@@ -670,10 +685,11 @@ private fun PageSelector(pageCount: Int, current: Int, showMap: Boolean, mapPill
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (i in 0 until pageCount) {
-            Pill(if (pageCount == 1) "Tiles" else "${i + 1}/$pageCount", selected = !showMap && i == current, modifier = Modifier.weight(1f)) { onPage(i) }
+            Pill(if (pageCount == 1) "Tiles" else "${i + 1}/$pageCount", selected = view == LiveView.TILES && i == current, modifier = Modifier.weight(1f)) { onPage(i) }
         }
         // The map is always beside the tiles on a tablet held sideways: no button for it.
-        if (mapPill) Pill("Map", selected = showMap, modifier = Modifier.weight(1f), onClick = onMap)
+        if (mapPill) Pill("Map", selected = view == LiveView.MAP, modifier = Modifier.weight(1f)) { onView(LiveView.MAP) }
+        Pill("RPM", selected = view == LiveView.RPM, modifier = Modifier.weight(1f)) { onView(LiveView.RPM) }
     }
 }
 

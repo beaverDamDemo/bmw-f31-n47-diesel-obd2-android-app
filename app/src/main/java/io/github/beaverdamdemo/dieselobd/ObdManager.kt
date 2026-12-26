@@ -160,6 +160,7 @@ object ObdManager {
     private const val PREF_LAST_DEVICE_NAME = "last_device_name"
     private const val PREF_AUTO_CONNECT = "auto_connect"
     private const val PREF_AUTO_STOP_MIN = "auto_stop_min"
+    private const val PREF_RPM_STYLE = "rpm_style"
 
     /** Recording starts after this speed is held for [AUTO_START_HOLD_MS]. */
     private const val AUTO_START_KMH = 5.0
@@ -307,6 +308,7 @@ object ObdManager {
         }
         _autoConnect.value = prefs().getBoolean(PREF_AUTO_CONNECT, true)
         _autoStopMinutes.value = prefs().getInt(PREF_AUTO_STOP_MIN, 3)
+        _rpmStyle.value = prefs().getString(PREF_RPM_STYLE, null)
         scope.launch(Dispatchers.Main) {
             while (true) {
                 delay(1000)
@@ -354,6 +356,15 @@ object ObdManager {
             db.setCarMass(carId, kg)
             _ridesVersion.update { it + 1 }
         }
+    }
+
+    private val _rpmStyle = MutableStateFlow<String?>(null)
+    /** Chosen look of the rev counter on the Live tab (a `RpmStyle` name); null = never changed. */
+    val rpmStyle: StateFlow<String?> = _rpmStyle.asStateFlow()
+
+    fun setRpmStyle(name: String) {
+        prefs().edit().putString(PREF_RPM_STYLE, name).apply()
+        _rpmStyle.value = name
     }
 
     fun setAutoStopMinutes(min: Int) {
