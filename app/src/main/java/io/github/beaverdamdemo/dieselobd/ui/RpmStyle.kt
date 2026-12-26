@@ -91,6 +91,6 @@ class RpmScale(private vararg val stops: Pair<Int, Float>) {
 data class RpmZones(val warn: Int, val red: Int) {
     companion object {
         fun of(engine: EngineType) =
-            if (engine == EngineType.PETROL) RpmZones(warn = 5000, red = 5500) else RpmZones(warn = 3700, red = 4000)
+            if (engine == EngineType.PETROL) RpmZones(warn = 5000, red = 5500) else RpmZones(warn = 3000, red = 4000)
     }
 }
