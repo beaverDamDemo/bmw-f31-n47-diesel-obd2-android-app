@@ -46,17 +46,28 @@ fun RpmGauge(rpm: Double?, engine: EngineType, style: RpmStyle, onStyle: (RpmSty
         label = "rpm",
     )
     val hasValue = rpm != null
+    // Highest revs shown since this view was opened, for dials with a tell-tale needle.
+    val peak = remember(engine) { RpmPeak() }
     val description = if (rpm == null) "RPM: no value" else "RPM ${rpm.roundToInt()}"
 
     Box(modifier.clip(RoundedCornerShape(10.dp)).semantics { contentDescription = description }) {
         // Two layers: the dial is kept as a picture (Offscreen), only the needle / digits are drawn every frame.
         Canvas(Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) { drawRpmFace(style, scale, zones) }
-        Canvas(Modifier.fillMaxSize().graphicsLayer()) { drawRpmLive(style, scale, zones, shown.value, hasValue) }
+        Canvas(Modifier.fillMaxSize().graphicsLayer()) { drawRpmLive(style, scale, zones, shown.value, peak.push(shown.value), hasValue) }
 
         Row(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             StyleButton("‹", "Previous style") { onStyle(style.previous()) }
             StyleButton("${style.label}  ${style.ordinal + 1}/${RpmStyle.entries.size}  ›", "Next style") { onStyle(style.next()) }
         }
+    }
+}
+
+/** A tell-tale needle: pushed up by the main needle, stays where it was left. Only used while drawing. */
+private class RpmPeak {
+    private var max = 0f
+    fun push(rpm: Float): Float {
+        if (rpm > max) max = rpm
+        return max
     }
 }
 
