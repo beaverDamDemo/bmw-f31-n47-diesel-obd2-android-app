@@ -63,6 +63,7 @@ internal fun DrawScope.drawRpmFace(style: RpmStyle, scale: RpmScale, zones: RpmZ
     RpmStyle.PORSCHE_962 -> porsche962Face(scale, zones)
     RpmStyle.F1_1985 -> f1Face(scale, zones)
     RpmStyle.F40 -> f40Face(scale, zones)
+    RpmStyle.F50 -> f50Face(scale, zones)
     RpmStyle.EB110 -> eb110Face(scale, zones)
     RpmStyle.COCKPIT_FAN -> fanFace(scale, zones)
     RpmStyle.COCKPIT_HORIZON -> horizonFace(scale, zones)
@@ -90,6 +91,7 @@ internal fun DrawScope.drawRpmLive(style: RpmStyle, scale: RpmScale, zones: RpmZ
         RpmStyle.PORSCHE_962 -> porsche962Live(scale, zones, rpm, peak)
         RpmStyle.F1_1985 -> f1Live(scale, zones, rpm)
         RpmStyle.F40 -> f40Live(scale, rpm)
+        RpmStyle.F50 -> f50Live(scale, zones, rpm, digits)
         RpmStyle.EB110 -> eb110Live(scale, rpm)
         RpmStyle.COCKPIT_FAN -> fanLive(scale, zones, rpm, digits)
         RpmStyle.COCKPIT_HORIZON -> horizonLive(scale, zones, rpm, digits)
@@ -858,7 +860,7 @@ private fun DrawScope.f1Live(s: RpmScale, z: RpmZones, rpm: Float) {
 private fun DrawScope.f40Face(s: RpmScale, z: RpmZones) {
     val r = dialR
     val white = Color(0xFFF1F2EE)
-    val red = Color(0xFFFF4A26)
+    val stroke = { v: Int -> if (v >= z.red) Color(0xFFFF4A26) else if (v >= z.warn) Amber else white }
     drawRect(Brush.verticalGradient(listOf(Color(0xFF5C5E6B), Color(0xFF3A3B45))))
     // Fibres of the cloth; the fixed seed keeps the pattern the same at every redraw.
     val random = Random(40)
@@ -871,9 +873,9 @@ private fun DrawScope.f40Face(s: RpmScale, z: RpmZones) {
     bezel(r * 0.99f, r * 0.08f, Color(0xFF3C3E42), Color(0xFF0D0D0E))
     drawCircle(Color(0xFF75797E), r * 0.905f, style = Stroke(r * 0.006f))
     drawCircle(Brush.radialGradient(listOf(Color(0xFF1B1B1D), Color(0xFF101011)), center, r * 0.9f), r * 0.9f)
-    ticks(s, 250, r * 0.86f, r * 0.79f, r * 0.01f, skip = 500) { if (it >= z.red) red else white }
-    ticks(s, 500, r * 0.86f, r * 0.76f, r * 0.016f, skip = 1000) { if (it >= z.red) red else white }
-    ticks(s, 1000, r * 0.86f, r * 0.72f, r * 0.026f) { if (it >= z.red) red else white }
+    ticks(s, 250, r * 0.86f, r * 0.79f, r * 0.01f, skip = 500, color = stroke)
+    ticks(s, 500, r * 0.86f, r * 0.76f, r * 0.016f, skip = 1000, color = stroke)
+    ticks(s, 1000, r * 0.86f, r * 0.72f, r * 0.026f, color = stroke)
     numerals(s, r * 0.57f, r * 0.25f, CONDENSED, stretch = 0.85f) { white }
     label("giri/min", center + Offset(0f, r * 0.4f), r * 0.085f, white, CONDENSED)
     label("x 1000", center + Offset(0f, r * 0.5f), r * 0.07f, white, CONDENSED)
@@ -885,7 +887,53 @@ private fun DrawScope.f40Live(s: RpmScale, rpm: Float) {
     hub(r * 0.07f, Color(0xFF2C2D2F), Color(0xFF0B0B0C))
 }
 
-// ------------------------------------------------------------------ 19 Bugatti EB110
+// ------------------------------------------------------------------ 19 Ferrari F50
+
+/*
+ * After a photo of the lit instrument: no dial at all, only glowing marks on black. They go from green
+ * to yellow-green, then yellow, then red. Slanted wide numerals count hundreds, small ones in between,
+ * a silver needle from a black hub. The digits take the place of the car's gear display.
+ */
+private val WIDE_ITALIC: Typeface = Typeface.create("sans-serif-medium", Typeface.ITALIC)
+
+private fun f50Color(rpm: Int, z: RpmZones): Color = when {
+    rpm >= z.red -> Color(0xFFFF3A22)
+    rpm >= z.warn -> Color(0xFFFFE62E)
+    else -> lerp(Color(0xFF22E56A), Color(0xFFB9F02C), rpm.toFloat() / z.warn)
+}
+
+private fun DrawScope.f50Face(s: RpmScale, z: RpmZones) {
+    val r = dialR
+    drawRect(Color(0xFF030404))
+    drawCircle(Brush.radialGradient(0f to Color(0xFF0B0E0D), 0.8f to Color(0xFF070908), 1f to Color.Transparent, center = center, radius = r), r)
+    val color = { v: Int -> f50Color(v, z) }
+    // Wide faint strokes under the sharp ones: the glow of the backlight.
+    ticks(s, 500, r * 0.98f, r * 0.89f, r * 0.045f) { color(it).copy(alpha = 0.14f) }
+    ticks(s, 100, r * 0.97f, r * 0.92f, r * 0.009f, skip = 500, color = color)
+    ticks(s, 500, r * 0.97f, r * 0.9f, r * 0.014f, color = color)
+    band(s, z.warn.toFloat(), z.red.toFloat(), r * 0.87f, r * 0.018f, color(z.warn))
+    band(s, z.red.toFloat(), s.max.toFloat(), r * 0.87f, r * 0.018f, color(z.red))
+    for (v in 0..s.max step 500) {
+        val big = v % 1000 == 0
+        label("${v / 100}", at(s.angle(v.toFloat()), r * if (big) 0.7f else 0.75f), r * if (big) 0.15f else 0.085f, color(v), WIDE_ITALIC, 1.3f)
+    }
+    // The numerals count hundreds, the digits show full revs: each gets its own label.
+    label("x 100", center + Offset(0f, -r * 0.32f), r * 0.075f, color(0), WIDE_ITALIC, 1.2f)
+    label("rpm", center + Offset(r * 0.46f, r * 0.5f), r * 0.075f, color(0), WIDE_ITALIC, 1.2f)
+}
+
+private fun DrawScope.f50Live(s: RpmScale, z: RpmZones, rpm: Float, digits: String) {
+    val r = dialR
+    sevenSegment(digits, center + Offset(r * 0.46f, r * 0.32f), r * 0.17f, f50Color(rpm.roundToInt().coerceAtLeast(0), z), Color(0xFF0D1410))
+    needle(s.angle(rpm), r * 0.9f, 0f, r * 0.05f, r * 0.026f, Color(0xFFC9CDD0))
+    hub(r * 0.13f, Color(0xFF1D1F21), Color(0xFF060607))
+    drawArc(
+        Color(0xFFFFE62E), -150f, 120f, useCenter = false,
+        topLeft = center - Offset(r * 0.13f, r * 0.13f), size = Size(r * 0.26f, r * 0.26f), style = Stroke(r * 0.012f),
+    )
+}
+
+// ------------------------------------------------------------------ 20 Bugatti EB110
 
 /*
  * Black dial sunk into burr walnut. The numerals count hundreds (10, 20, 30…), the strokes turn amber
@@ -919,7 +967,7 @@ private fun DrawScope.eb110Live(s: RpmScale, rpm: Float) {
     needle(s.angle(rpm), r * 0.84f, r * 0.04f, r * 0.045f, r * 0.02f, Color(0xFFF7F7F3))
 }
 
-// ------------------------------------------------------------------ 20 Violet cockpit: like the digital cockpit, the light fills the whole dial like a fan
+// ------------------------------------------------------------------ 21 Violet cockpit: like the digital cockpit, the light fills the whole dial like a fan
 
 private fun DrawScope.fanFace(s: RpmScale, z: RpmZones) {
     val r = dialR
@@ -948,7 +996,7 @@ private fun DrawScope.fanLive(s: RpmScale, z: RpmZones, rpm: Float, digits: Stri
     label(digits, center, r * 0.26f, if (rpm >= z.warn) c else Color.White, CONDENSED)
 }
 
-// ------------------------------------------------------------------ 21 Horizon cockpit: like the digital cockpit, a half circle with very large digits below it
+// ------------------------------------------------------------------ 22 Horizon cockpit: like the digital cockpit, a half circle with very large digits below it
 
 private val HorizonTeal = Color(0xFF19D3C5)
 

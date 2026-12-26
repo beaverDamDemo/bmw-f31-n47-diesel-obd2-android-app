@@ -27,6 +27,7 @@ enum class RpmStyle(val label: String, val dieselMax: Int) {
     PORSCHE_962("Porsche 962", 6000),
     F1_1985("Formula 1 1985", 6000),
     F40("Ferrari F40", 5000),
+    F50("Ferrari F50", 6000),
     EB110("Bugatti EB110", 6000),
     COCKPIT_FAN("Violet cockpit", 5000),
     COCKPIT_HORIZON("Horizon cockpit", 5000);
@@ -51,6 +52,8 @@ enum class RpmStyle(val label: String, val dieselMax: Int) {
             // Nobody looks at low revs in a race: the first 2000 are squeezed together.
             F1_1985 -> RpmScale(0 to 200f, 2000 to 240f, max to 500f)
             F40 -> RpmScale(0 to -118f, max to 118f)
+            // Like the real one: 0 straight down, the free corner at the lower right.
+            F50 -> RpmScale(0 to 180f, max to 405f)
             EB110 -> RpmScale(0 to -138f, max to 112f)
             COCKPIT_FAN -> RpmScale(0 to -135f, max to 135f)
             COCKPIT_HORIZON -> RpmScale(0 to -90f, max to 90f)
