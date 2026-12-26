@@ -38,6 +38,17 @@ if (Test-Path $trust) {
     $gradleArgs += "-Djavax.net.ssl.trustStore=$trust"
     $gradleArgs += "-Dorg.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8 -Djavax.net.ssl.trustStore=$trust"
 }
+# Gradle may otherwise pick the Java bundled with VS Code, which has no jlink ("jlink.exe does not exist").
+# Point it at a full JDK of the version the project asks for.
+$jdkVersion = [regex]::Match((Get-Content gradle\gradle-daemon-jvm.properties -Raw), '(?m)^toolchainVersion=(\d+)').Groups[1].Value
+$jdk = Get-ChildItem "C:\Program Files\Java", "C:\Program Files\Eclipse Adoptium", "C:\Program Files\Microsoft" -Directory -Filter "jdk-$jdkVersion*" -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path "$($_.FullName)\bin\jlink.exe" } | Select-Object -Last 1
+if ($jdk) {
+    Write-Host "JDK: $($jdk.FullName)"
+    $env:RELEASE_JDK = $jdk.FullName
+    $gradleArgs += "-Dorg.gradle.java.installations.auto-detect=false"
+    $gradleArgs += "-Dorg.gradle.java.installations.fromEnv=RELEASE_JDK"
+} else { Write-Warning "No full JDK $jdkVersion found; leaving the choice to Gradle." }
 & .\gradlew.bat @gradleArgs
 if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
 
@@ -60,6 +71,11 @@ Invoke-Git tag "v$Version"
 Invoke-Git push
 Invoke-Git push origin "v$Version"
 if ([string]::IsNullOrWhiteSpace($Notes)) { $Notes = "Version $Version" }
-gh release create "v$Version" $apk --title "v$Version" --notes $Notes
-if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+# Notes go through a file: PowerShell 5.1 breaks arguments that contain double quotes.
+$notesFile = [IO.Path]::GetTempFileName()
+try {
+    [IO.File]::WriteAllText($notesFile, $Notes, (New-Object Text.UTF8Encoding $false))
+    gh release create "v$Version" $apk --title "v$Version" --notes-file $notesFile
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+} finally { Remove-Item $notesFile -ErrorAction SilentlyContinue }
 Write-Host "Published v$Version. Phones get it the next time the app is opened."
