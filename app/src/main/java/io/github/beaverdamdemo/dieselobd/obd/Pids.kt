@@ -175,7 +175,13 @@ object Pids {
      * How old a value may be before it counts as stale. Slow PIDs (temperatures, counters) are
      * only read every 10th/50th cycle, so they need a much longer allowance than RPM or speed.
      */
-    fun maxAgeMs(key: String): Long = if (key == DerivedKeys.VOLTAGE) 20_000L else when (byKey(key)?.rate) {
+    fun maxAgeMs(key: String, slowLink: Boolean = false): Long {
+        // On a slow connection everything but RPM and speed comes round less often (see SlowPoller).
+        val slower = if (slowLink && key != RPM.key && key != SPEED.key) 3 else 1
+        return slower * normalMaxAgeMs(key)
+    }
+
+    private fun normalMaxAgeMs(key: String): Long = if (key == DerivedKeys.VOLTAGE) 20_000L else when (byKey(key)?.rate) {
         // Battery voltage (ATRV) is read every 10th cycle like the SLOW PIDs.
         PollRate.SLOW -> 20_000L
         PollRate.RARE -> 120_000L

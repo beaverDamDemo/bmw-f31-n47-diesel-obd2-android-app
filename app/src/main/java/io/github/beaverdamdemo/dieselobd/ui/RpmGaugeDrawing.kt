@@ -913,9 +913,11 @@ private fun DrawScope.f50Face(s: RpmScale, z: RpmZones) {
     ticks(s, 500, r * 0.97f, r * 0.9f, r * 0.014f, color = color)
     band(s, z.warn.toFloat(), z.red.toFloat(), r * 0.87f, r * 0.018f, color(z.warn))
     band(s, z.red.toFloat(), s.max.toFloat(), r * 0.87f, r * 0.018f, color(z.red))
+    // Smaller numerals when a high red line makes the scale longer, or they would touch.
+    val fit = (7000f / s.max).coerceAtMost(1f)
     for (v in 0..s.max step 500) {
         val big = v % 1000 == 0
-        label("${v / 100}", at(s.angle(v.toFloat()), r * if (big) 0.7f else 0.75f), r * if (big) 0.15f else 0.085f, color(v), WIDE_ITALIC, 1.3f)
+        label("${v / 100}", at(s.angle(v.toFloat()), r * if (big) 0.7f else 0.75f), r * fit * if (big) 0.15f else 0.085f, color(v), WIDE_ITALIC, 1.3f)
     }
     // The numerals count hundreds, the digits show full revs: each gets its own label.
     label("x 100", center + Offset(0f, -r * 0.32f), r * 0.075f, color(0), WIDE_ITALIC, 1.2f)

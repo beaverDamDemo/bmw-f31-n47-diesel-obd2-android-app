@@ -180,6 +180,12 @@ class Elm327(private val transport: ObdTransport) {
         status("Connected")
     }
 
+    /**
+     * On K-line the adapter may have to wake the engine computer again before an answer comes. That
+     * takes some seconds, and asking anew in the meantime would abort it.
+     */
+    private val answerTimeoutMs: Long get() = if (isCan) 1000 else 4000
+
     fun isSupported(pid: Pid): Boolean = supportedPids.isEmpty() || pid.code in supportedPids
 
     /** Reads one PID. Returns null if the car didn't answer with valid data. */
@@ -191,7 +197,7 @@ class Elm327(private val transport: ObdTransport) {
     /** Sends one mode-01 request (e.g. "016D") and returns the answer lines; null on timeout. */
     suspend fun readRaw(request: String): List<String>? {
         val cmd = if (useResponseCount) request + "1" else request
-        return sendOrNull(cmd, 1000)
+        return sendOrNull(cmd, answerTimeoutMs)
     }
 
     /**
@@ -200,7 +206,7 @@ class Elm327(private val transport: ObdTransport) {
      */
     suspend fun probePid(pid: Pid): Pair<Double?, String> {
         val lines = try {
-            send(pid.request, 1500)
+            send(pid.request, maxOf(1500, answerTimeoutMs))
         } catch (e: ObdDisconnectedException) {
             throw e
         } catch (e: ObdException) {

@@ -6,7 +6,7 @@ import io.github.beaverdamdemo.dieselobd.obd.EngineType
  * Looks of the full-screen rev counter (Live tab → RPM), in the order the style button goes through.
  * The enum name is what gets saved, so entries can be reordered but not renamed.
  *
- * @param dieselMax end of the scale for a diesel; petrol engines always get [MAX_RPM]
+ * @param dieselMax end of the scale for a diesel; petrol engines get [MAX_RPM]; a red line set for the car can make both longer
  */
 enum class RpmStyle(val label: String, val dieselMax: Int) {
     BAVARIAN("Night cluster", 5500),
@@ -35,8 +35,11 @@ enum class RpmStyle(val label: String, val dieselMax: Int) {
     fun next(): RpmStyle = entries[(ordinal + 1) % entries.size]
     fun previous(): RpmStyle = entries[(ordinal + entries.size - 1) % entries.size]
 
-    fun scale(engine: EngineType): RpmScale {
-        val max = if (engine == EngineType.PETROL) MAX_RPM else dieselMax
+    /** @param redline red line set for the car, null = typical for the engine type */
+    fun scale(engine: EngineType, redline: Int? = null): RpmScale {
+        val normal = if (engine == EngineType.PETROL) MAX_RPM else dieselMax
+        // At least 500 rpm of red zone, ending on a full thousand.
+        val max = if (redline == null) normal else maxOf(normal, (redline + 500 + 999) / 1000 * 1000)
         return when (this) {
             // Like the real one: 0 at the bottom, low revs squeezed together, the working range stretched.
             MOBY_DICK -> RpmScale(0 to 180f, 1000 to 212f, 2000 to 244f, 3000 to 290f, max to 440f)
@@ -63,7 +66,7 @@ enum class RpmStyle(val label: String, val dieselMax: Int) {
     }
 
     companion object {
-        /** No scale goes further than this. */
+        /** No scale goes further than this unless the car has its own red line. */
         const val MAX_RPM = 6000
 
         fun byName(name: String?): RpmStyle = entries.firstOrNull { it.name == name } ?: BAVARIAN
@@ -93,7 +96,13 @@ class RpmScale(private vararg val stops: Pair<Int, Float>) {
 /** Where the amber and the red zone start on the rev counter. */
 data class RpmZones(val warn: Int, val red: Int) {
     companion object {
-        fun of(engine: EngineType) =
-            if (engine == EngineType.PETROL) RpmZones(warn = 5000, red = 5500) else RpmZones(warn = 3000, red = 4000)
+        /** Red lines that can be set for a car. */
+        val REDLINE_RANGE = 3000..9000
+
+        /** With a [redline] set for the car the amber zone keeps its usual length before it. */
+        fun of(engine: EngineType, redline: Int? = null): RpmZones {
+            val usual = if (engine == EngineType.PETROL) RpmZones(warn = 5000, red = 5500) else RpmZones(warn = 3000, red = 4000)
+            return if (redline == null) usual else RpmZones(warn = redline - (usual.red - usual.warn), red = redline)
+        }
     }
 }

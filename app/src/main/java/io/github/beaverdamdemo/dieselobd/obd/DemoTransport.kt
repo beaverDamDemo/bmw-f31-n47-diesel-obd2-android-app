@@ -13,9 +13,14 @@ import kotlin.math.sin
  * Speaks the same text protocol as a real adapter, so it exercises the real parsing code.
  * With [petrol] it is a VW Polo 1.2 TSI instead: lambda, fuel trims and ignition timing,
  * no rail, EGR or DPF values.
+ * With [older] it is a small petrol car from ~2004: K-line instead of CAN (slow), no VIN, no turbo,
+ * no pedal sensor or air flow meter.
  */
-class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
-    override val name: String = if (petrol) "Demo car (simulated Polo 1.2 TSI)" else "Demo car (simulated 320d)"
+class DemoTransport(petrol: Boolean = false, private val older: Boolean = false) : ObdTransport {
+    private val petrol = petrol || older
+    /** K-line only answers once the adapter searches for the protocol; the app tries CAN first. */
+    private var canForced = false
+    override val name: String = if (older) "Demo car (simulated older petrol car)" else if (petrol) "Demo car (simulated Polo 1.2 TSI)" else "Demo car (simulated 320d)"
     private val vin = if (petrol) "WVWZZZ6RZCDEMO001" else "WBA8K1100DEMO0000"
 
     private val out = LinkedBlockingQueue<ByteArray>()
@@ -35,7 +40,9 @@ class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
     private val storedDtcs = listOf(0x04 to 0x01, 0x24 to 0x63) // P0401, P2463
     private val pendingDtcs = listOf(0x02 to 0x99)               // P0299
 
-    private val supported = if (petrol) setOf(
+    private val supported = if (older) setOf(
+        0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x11, 0x15, 0x1C,
+    ) else if (petrol) setOf(
         0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x15, 0x1C, 0x20,
         0x33, 0x34, 0x3C, 0x40, 0x44, 0x46, 0x49, 0x4A,
     ) else setOf(
@@ -57,7 +64,7 @@ class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
             val cmd = pending.substring(0, idx).trim().uppercase().replace(" ", "")
             pending.delete(0, idx + 1)
             val response = respond(cmd)
-            Thread.sleep(if (cmd.startsWith("AT")) 10 else 35L)
+            Thread.sleep(if (cmd.startsWith("AT")) 10L else if (older) 110L else 35L)
             out.put("$response\r\r>".toByteArray(Charsets.US_ASCII))
         }
     }
@@ -105,7 +112,7 @@ class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
     private fun rpm(): Double {
         val s = max(speedKmh(), 0.0)
         // The small petrol engine is geared shorter and revs higher.
-        return max(if (petrol) 700.0 else 800.0, s * gearRatio(s) * (if (petrol) 1.25 else 1.0))
+        return max(if (petrol) 700.0 else 800.0, s * gearRatio(s) * (if (older) 1.7 else if (petrol) 1.25 else 1.0))
     }
 
     // ---- Petrol mixture: lambda 1 in closed loop, rich at full load, no fuel when coasting.
@@ -135,11 +142,14 @@ class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
             cmd.startsWith("ATCEA") -> { bmwTarget = cmd.removePrefix("ATCEA").toIntOrNull(16); "OK" }
             cmd == "ATZ" -> "\r\rELM327 v1.5"
             cmd == "ATRV" -> "%.1fV".format(13.8 + 0.3 * sin(t() / 7))
-            cmd == "ATDPN" -> "A6"
+            cmd == "ATSP6" -> { canForced = true; "OK" }
+            cmd == "ATSP0" -> { canForced = false; "OK" }
+            cmd == "ATDPN" -> if (older) "A5" else "A6"
             cmd == "ATI" -> "ELM327 v1.5"
             else -> "OK"
         }
         if (!cmd.all { it.isDigit() || it in 'A'..'F' }) return "?"
+        if (older && canForced) return "CAN ERROR"
         bmwTarget?.let { return bmwRespond(it, cmd) }
 
         val mode = cmd.take(2)
@@ -149,7 +159,7 @@ class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
             "03" -> dtcResponse(0x43, if (codesCleared) emptyList() else storedDtcs)
             "07" -> dtcResponse(0x47, if (codesCleared) emptyList() else pendingDtcs)
             "0A" -> dtcResponse(0x4A, emptyList())
-            "09" -> if (cmd == "0902") vinResponse() else "NO DATA"
+            "09" -> if (cmd == "0902" && !older) vinResponse() else "NO DATA"
             "04" -> { codesCleared = true; "44" }
             else -> "NO DATA"
         }
@@ -201,7 +211,7 @@ class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
         val p = pedal()
         val r = rpm()
         val load = (15 + p * 80).coerceIn(0.0, 100.0)
-        val mapKpa = (100 + p * 120 * (r / 3000.0).coerceAtMost(1.0)).coerceAtMost(255.0)
+        val mapKpa = if (older) 30 + p * 68 else (100 + p * 120 * (r / 3000.0).coerceAtMost(1.0)).coerceAtMost(255.0)
         val data: IntArray = when (pid) {
             0x00, 0x20, 0x40, 0x60, 0x80, 0xA0 -> bitmap(pid)
             // Byte B bit 3: 1 = compression ignition (diesel), 0 = spark ignition (petrol).
@@ -282,6 +292,8 @@ class DemoTransport(private val petrol: Boolean = false) : ObdTransport {
 
     /** Formats a CAN DTC answer, using multi-frame output when it doesn't fit in one frame. */
     private fun dtcResponse(responseMode: Int, dtcs: List<Pair<Int, Int>>): String {
+        // Before CAN there is no count, and the three code slots are filled up with zeros.
+        if (older) return hex(responseMode, *(dtcs.flatMap { listOf(it.first, it.second) } + List(6) { 0 }).take(6).toIntArray())
         val bytes = mutableListOf(responseMode, dtcs.size)
         dtcs.forEach { (a, b) -> bytes += a; bytes += b }
         if (bytes.size <= 7) return hex(*bytes.toIntArray())

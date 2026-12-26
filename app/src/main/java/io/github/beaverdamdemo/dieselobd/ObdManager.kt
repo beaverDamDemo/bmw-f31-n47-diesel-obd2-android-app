@@ -21,6 +21,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import io.github.beaverdamdemo.dieselobd.data.Car
 import io.github.beaverdamdemo.dieselobd.data.ClimbLog
 import io.github.beaverdamdemo.dieselobd.data.CarIdentity
 import io.github.beaverdamdemo.dieselobd.data.CarLog
@@ -48,7 +49,9 @@ import io.github.beaverdamdemo.dieselobd.obd.ObdParser
 import io.github.beaverdamdemo.dieselobd.obd.EngineType
 import io.github.beaverdamdemo.dieselobd.obd.FuelCalc
 import io.github.beaverdamdemo.dieselobd.obd.ObdTransport
+import io.github.beaverdamdemo.dieselobd.obd.Pid
 import io.github.beaverdamdemo.dieselobd.obd.Pids
+import io.github.beaverdamdemo.dieselobd.obd.SlowPoller
 import io.github.beaverdamdemo.dieselobd.service.ObdService
 import io.github.beaverdamdemo.dieselobd.service.RideNotifier
 import kotlinx.coroutines.CancellationException
@@ -177,6 +180,8 @@ object ObdManager {
      * car keeps answering and the ride goes on.)
      */
     private const val IGNITION_OFF_MS = 4_000L
+    /** Same on a slow connection, where waking the engine computer again can take several seconds. */
+    private const val IGNITION_OFF_SLOW_MS = 10_000L
 
     /** In-session reconnect attempts after the link drops, before the session (and ride) ends. */
     private const val RECONNECT_TRIES = 5
@@ -350,10 +355,19 @@ object ObdManager {
         _pickedCarId.value = id
     }
 
-    /** Car + driver weight of one car, for the climb comparison and efficiency map. */
-    fun setCarMass(carId: Long, kg: Int) {
+    private val _connectedCar = MutableStateFlow<Car?>(null)
+    /** The connected car with what the user set for it (name, red line); the last one after disconnecting. */
+    val connectedCar: StateFlow<Car?> = _connectedCar.asStateFlow()
+
+    private fun refreshConnectedCar() {
+        _connectedCar.value = runCatching { db.car(_connection.value.carId) }.getOrNull()
+    }
+
+    /** Name, car + driver weight and red line of one car; null = automatic. */
+    fun setCarDetails(carId: Long, name: String?, massKg: Int?, redline: Int?) {
         scope.launch(Dispatchers.IO) {
-            db.setCarMass(carId, kg)
+            db.setCarDetails(carId, name, massKg, redline)
+            refreshConnectedCar()
             _ridesVersion.update { it + 1 }
         }
     }
@@ -516,7 +530,7 @@ object ObdManager {
                     if (!everConnected) {
                         val car = carKey(transport.name, e)
                         if (loadCachedScan(car)) DebugLog.event("PID scan: using the saved result for this car")
-                        else probeAll(e, car)
+                        else probeAll(e, car, everything = e.isCan)
                     }
                     _connection.value = ConnectionStatus(
                         state = ConnState.CONNECTED,
@@ -529,11 +543,12 @@ object ObdManager {
                         engine = e.engineType,
                         vin = e.vin,
                         carId = runCatching {
-                            db.carFor(e.vin, e.engineType, demo = transport is DemoTransport).also { id ->
+                            db.carFor(e.vin, e.engineType, demo = transport is DemoTransport, signature = signatureOf(e)).also { id ->
                                 if (CarIdentity.turboFromPids(e.supportedPids) == true) db.setCarTurbo(id, true)
                             }
                         }.onFailure { DebugLog.event("Car lookup failed: ${it.message}") }.getOrNull(),
                     )
+                    refreshConnectedCar()
                     DebugLog.setupDone()
                     DebugLog.event(
                         "Connected: ${e.elmVersion} / ${e.protocolName} / fast mode ${e.useResponseCount} / " +
@@ -614,8 +629,12 @@ object ObdManager {
 
     private fun working(key: String) = _pidInfo.value[key]?.state == PidState.WORKING
 
-    /** Tries every PID in the catalog and records which ones give real values. */
-    private suspend fun probeAll(e: Elm327, car: String) {
+    /**
+     * Tries every PID in the catalog and records which ones give real values.
+     * @param everything also ask for PIDs the car doesn't list as supported (some answer anyway);
+     *   too slow to do on every new K-line car, but the Data tab's button does it
+     */
+    private suspend fun probeAll(e: Elm327, car: String, everything: Boolean = true) {
         _scanning.value = true
         try {
             val out = LinkedHashMap<String, PidInfo>()
@@ -623,6 +642,10 @@ object ObdManager {
             Pids.ALL.forEachIndexed { i, pid ->
                 _connection.update { it.copy(message = "Checking which data your car provides… ${i + 1}/${Pids.ALL.size}") }
                 val inBitmap = e.supportedPids.isEmpty() || pid.code in e.supportedPids
+                if (!inBitmap && !everything) {
+                    out[pid.key] = PidInfo(PidState.NOT_SUPPORTED, "not in the car's list")
+                    return@forEachIndexed
+                }
                 val (v, raw) = e.probePid(pid)
                 out[pid.key] = when {
                     v != null -> PidInfo(PidState.WORKING, raw).also { fresh[pid.key] = LiveValue(v, System.currentTimeMillis()) }
@@ -640,9 +663,12 @@ object ObdManager {
 
     /**
      * Identifies the car for the saved scan: the VIN if it gives one, else the adapter plus
-     * diesel/petrol (so at least a BMW diesel and a VW petrol on the same adapter don't mix).
+     * diesel/petrol and the values the car offers (see [CarIdentity.signature]).
      */
-    private fun carKey(adapter: String, e: Elm327): String = e.vin ?: "$adapter|${e.engineType.name}"
+    private fun carKey(adapter: String, e: Elm327): String = e.vin ?: "$adapter|${e.engineType.name}|${signatureOf(e)}"
+
+    private fun signatureOf(e: Elm327): String? =
+        CarIdentity.signature(e.isCan, e.supportedPids, demo = currentTransport is DemoTransport)
 
     // The scan result is remembered per car, so the next connect skips the ~20 s scan.
     private fun scanPrefKey(car: String) = "pid_scan_car_" + car
@@ -768,10 +794,11 @@ object ObdManager {
         var cycle = 0L
         var reprobe = 0
         val failures = HashMap<String, Int>()
+        val slowPoller = if (e.isCan) null else SlowPoller()
         lastEcuAnswerMs = System.currentTimeMillis()
         fun checkIgnition() {
             val quiet = System.currentTimeMillis() - lastEcuAnswerMs
-            if (quiet >= IGNITION_OFF_MS) throw IgnitionOffException(lastEcuAnswerMs)
+            if (quiet >= if (e.isCan) IGNITION_OFF_MS else IGNITION_OFF_SLOW_MS) throw IgnitionOffException(lastEcuAnswerMs)
         }
         shiftDetector.reset()
         var hzWindowStart = SystemClock.elapsedRealtime()
@@ -787,11 +814,12 @@ object ObdManager {
             val updates = HashMap<String, LiveValue>()
             // Values that share a PID (e.g. rail target/actual in 016D) use one request per cycle.
             val answers = HashMap<String, List<String>?>()
-            for (pid in Pids.ALL) {
-                if (!working(pid.key)) continue
-                if (cycle % pid.rate.every != 0L) continue
-                // PIDs that keep failing are only retried occasionally.
-                if ((failures[pid.key] ?: 0) >= 5 && cycle % 50 != 0L) continue
+            fun failing(pid: Pid) = (failures[pid.key] ?: 0) >= 5
+            val inUse = Pids.ALL.filter { working(it.key) }
+            // PIDs that keep failing are only retried occasionally.
+            val due = slowPoller?.next(cycle, inUse, ::failing)
+                ?: inUse.filter { cycle % it.rate.every == 0L && (!failing(it) || cycle % 50 == 0L) }
+            for (pid in due) {
                 if (pausePolling.get() > 0) break
                 val lines = if (pid.request in answers) answers[pid.request] else e.readRaw(pid.request).also { answers[pid.request] = it }
                 val v = lines?.let { ObdParser.decodePid(it, pid) }
@@ -874,7 +902,7 @@ object ObdManager {
     private fun fuelValues(merged: Map<String, LiveValue>, updates: Map<String, LiveValue>): Map<String, LiveValue> {
         val out = HashMap<String, LiveValue>()
         val now = System.currentTimeMillis()
-        fun fresh(key: String) = merged[key]?.takeIf { now - it.timeMs <= Pids.maxAgeMs(key) }?.value
+        fun fresh(key: String) = merged[key]?.takeIf { now - it.timeMs <= Pids.maxAgeMs(key, slowLink = !isCan) }?.value
         val lambda = fresh(Pids.LAMBDA.key) ?: fresh(Pids.LAMBDA_V.key)
         if (lambda != null && (Pids.LAMBDA.key in updates || Pids.LAMBDA_V.key in updates)) {
             out[DerivedKeys.AFR] = LiveValue(lambda * FuelCalc.STOICH_AFR, now)
@@ -969,7 +997,7 @@ object ObdManager {
     private fun trackDpfRegen() {
         val live = _live.value
         val now = System.currentTimeMillis()
-        fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= Pids.maxAgeMs(key) }?.value
+        fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= Pids.maxAgeMs(key, slowLink = !isCan) }?.value
         val before = _dpfRegen.value.active
         val status = dpfDetector.onReading(now, fresh(Pids.CAT_TEMP.key), fresh(Pids.DPF_TEMP.key))
         _dpfRegen.value = status
@@ -1069,7 +1097,7 @@ object ObdManager {
                     val now = System.currentTimeMillis()
 
                     val values = _live.value
-                        .filter { (key, v) -> now - v.timeMs <= Pids.maxAgeMs(key) }
+                        .filter { (key, v) -> now - v.timeMs <= Pids.maxAgeMs(key, slowLink = !isCan) }
                         .mapValues { it.value.value }
                         .toMutableMap()
                     // 0 = no gear change; real shifts are written over it once confirmed.

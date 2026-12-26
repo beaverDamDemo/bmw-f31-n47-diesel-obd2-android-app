@@ -3,8 +3,9 @@ package io.github.beaverdamdemo.dieselobd.data
 import io.github.beaverdamdemo.dieselobd.obd.EngineType
 
 /**
- * A car the app has seen: identified by its VIN, or (no VIN) only by its engine type.
- * Everything about it is worked out automatically; the user never has to name it.
+ * A car the app has seen: identified by its VIN, or (no VIN, as in many cars before ~2008) by
+ * which values its engine computer offers, see [CarIdentity.signature].
+ * Everything about it is worked out automatically; a name, weight and red line can be set.
  */
 data class Car(
     val id: Long,
@@ -14,11 +15,18 @@ data class Car(
     val turbo: Boolean?,
     /** Car + driver weight in kg for climb comparison and efficiency map; null = not set yet. */
     val massKg: Int?,
+    /** Name given by the user; null = [label] is worked out. */
+    val name: String? = null,
+    /** Revs where the red zone starts, set by the user; null = typical for the engine type. */
+    val redline: Int? = null,
+    /** See [CarIdentity.signature]; null for cars only known from old rides. */
+    val signature: String? = null,
 ) {
     val massOrDefault: Int get() = massKg ?: HillComparison.DEFAULT_MASS_KG.toInt()
-    val isDemo: Boolean get() = vin?.contains("DEMO") == true
+    val isDemo: Boolean get() = vin?.contains("DEMO") == true || signature?.startsWith(CarIdentity.DEMO_SIGNATURE) == true
     /** e.g. "BMW · diesel · turbo" – what the user sees. */
-    val label: String get() = CarIdentity.label(vin, engine, turbo)
+    val label: String get() = name ?: autoLabel
+    val autoLabel: String get() = CarIdentity.label(vin, engine, turbo, demo = isDemo)
 }
 
 /**
@@ -52,7 +60,7 @@ object CarIdentity {
      * What the user sees, e.g. "BMW · diesel · turbo" or "Demo: Volkswagen · petrol · turbo".
      * Parts that aren't known yet are left out.
      */
-    fun label(vin: String?, engine: EngineType, turbo: Boolean?): String {
+    fun label(vin: String?, engine: EngineType, turbo: Boolean?, demo: Boolean = vin?.contains("DEMO") == true): String {
         val parts = buildList {
             add(vin?.let { maker(it) } ?: "Car")
             if (engine != EngineType.UNKNOWN) add(engine.label.lowercase())
@@ -62,7 +70,37 @@ object CarIdentity {
                 null -> {}
             }
         }
-        return (if (vin?.contains("DEMO") == true) "Demo: " else "") + parts.joinToString(" · ")
+        return (if (demo) "Demo: " else "") + parts.joinToString(" · ")
+    }
+
+    const val DEMO_SIGNATURE = "DEMO"
+
+    /**
+     * Tells cars without a VIN apart: kind of connection plus which of the first 32 standard values
+     * the engine computer offers. Two different models practically never offer the same set; two
+     * cars of the same model can. Only the first block is used: it is read on every connect,
+     * while a later one could be missed once and make the same car look like a new one.
+     */
+    fun signature(isCan: Boolean, supportedPids: Set<Int>, demo: Boolean = false): String? {
+        val first = supportedPids.filter { it in 1..0x20 }
+        if (first.isEmpty()) return null
+        val bits = first.fold(0L) { acc, pid -> acc or (1L shl (0x20 - pid)) }
+        return (if (demo) "$DEMO_SIGNATURE-" else "") + (if (isCan) "CAN-" else "K-") + "%08X".format(bits)
+    }
+
+    /**
+     * The known car that is connected now, or null for a new one.
+     * - With a VIN: the car with that VIN, else one seen before without it (missed that time, or
+     *   known only from old rides), which then gets the VIN.
+     * - Without: the car with the same [signature] (one with a VIN counts too: the car may have
+     *   failed to answer this once), else one known only from old rides of the same engine type.
+     */
+    fun match(cars: List<Car>, vin: String?, engine: EngineType, signature: String?, demo: Boolean): Car? {
+        val own = cars.filter { it.isDemo == demo }
+        val sameSignature = own.filter { signature != null && it.signature == signature }
+        val fromOldRides = own.firstOrNull { !demo && it.vin == null && it.signature == null && it.engine == engine }
+        if (vin != null) return cars.firstOrNull { it.vin == vin } ?: sameSignature.firstOrNull { it.vin == null } ?: fromOldRides
+        return sameSignature.firstOrNull { it.vin == null } ?: sameSignature.singleOrNull() ?: fromOldRides
     }
 
     /** Standard PIDs only a turbocharged engine has: turbo inlet pressure, boost control, vanes, turbo speed and temperatures. */

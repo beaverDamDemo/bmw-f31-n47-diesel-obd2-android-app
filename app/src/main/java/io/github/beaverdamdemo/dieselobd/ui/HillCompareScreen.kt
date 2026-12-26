@@ -29,8 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -219,38 +217,6 @@ fun HillCompareScreen(hillId: Long, onBack: () -> Unit, onOpenRide: (Long) -> Un
             dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
         )
     }
-}
-
-/** Edits the car + driver weight used by the climb comparison and the efficiency map. */
-@Composable
-fun CarMassDialog(car: Car, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf(car.massOrDefault.toString()) }
-    val kg = text.trim().toIntOrNull()?.takeIf { it in 500..4000 }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Car + driver weight") },
-        text = {
-            Column {
-                Text(
-                    "${car.label}. Used to work out the energy needed to climb and speed up (climb comparison, efficiency map). " +
-                        "A small car weighs about 1100 kg empty, a mid-size estate about 1500–1700 kg; add driver, passengers and luggage.",
-                    fontSize = 13.sp,
-                )
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it }, singleLine = true, suffix = { Text("kg") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = kg == null, modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = kg != null, onClick = {
-                kg?.let { ObdManager.setCarMass(car.id, it) }
-                onDismiss()
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 @Composable

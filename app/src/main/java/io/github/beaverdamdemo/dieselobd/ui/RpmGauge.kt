@@ -34,11 +34,12 @@ import kotlin.math.roundToInt
 /**
  * Nothing but a rev counter, as large as the space allows, with a button to change its look.
  * @param rpm current engine speed, null when there is no fresh reading
+ * @param redline red line set for the car, null = typical for the engine type
  */
 @Composable
-fun RpmGauge(rpm: Double?, engine: EngineType, style: RpmStyle, onStyle: (RpmStyle) -> Unit, modifier: Modifier = Modifier) {
-    val scale = remember(style, engine) { style.scale(engine) }
-    val zones = remember(engine) { RpmZones.of(engine) }
+fun RpmGauge(rpm: Double?, engine: EngineType, redline: Int?, style: RpmStyle, onStyle: (RpmStyle) -> Unit, modifier: Modifier = Modifier) {
+    val scale = remember(style, engine, redline) { style.scale(engine, redline) }
+    val zones = remember(engine, redline) { RpmZones.of(engine, redline) }
     // The car answers a few times per second; the spring turns those steps into a moving needle.
     val shown = animateFloatAsState(
         (rpm ?: 0.0).toFloat(),

@@ -173,6 +173,9 @@ fun AppScreen() {
         }
         HorizontalDivider()
 
+        CarsSection()
+        HorizontalDivider()
+
         DriveSyncSection()
         HorizontalDivider()
 

@@ -293,6 +293,7 @@ fun LiveScreen() {
     val pidInfo by ObdManager.pidInfo.collectAsStateWithLifecycle()
     val warmup by ObdManager.warmup.collectAsStateWithLifecycle()
     val engine = conn.engine
+    val car by ObdManager.connectedCar.collectAsStateWithLifecycle()
     // Tablet: more tiles; held sideways, the RPM × load map stays beside them.
     val tablet = ScreenSize.isTablet()
     val landscape = ScreenSize.isLandscape()
@@ -396,7 +397,7 @@ fun LiveScreen() {
 
         when {
             view == LiveView.RPM -> RpmGauge(
-                fresh(Pids.RPM.key), engine, RpmStyle.byName(rpmStyle), { ObdManager.setRpmStyle(it.name) },
+                fresh(Pids.RPM.key), engine, car?.redline, RpmStyle.byName(rpmStyle), { ObdManager.setRpmStyle(it.name) },
                 Modifier.weight(1f).fillMaxWidth(),
             )
             sideMap -> Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -486,7 +487,7 @@ private fun StatusBar(
 
 @Composable
 private fun ValueTile(spec: TileSpec, v: LiveValue?, now: Long, supported: Boolean, onClick: () -> Unit) {
-    val stale = v == null || now - v.timeMs > Pids.maxAgeMs(spec.key)
+    val stale = v == null || now - v.timeMs > Pids.maxAgeMs(spec.key, slowLink = !ObdManager.isCan)
     val text = when {
         !supported -> "n/a"
         v == null -> "—"
@@ -651,6 +652,16 @@ private fun DevicePickerDialog(onDismiss: () -> Unit, btOn: Boolean, onEnableBlu
                         ) {
                             Text("Demo mode – petrol", fontWeight = FontWeight.Bold, color = AppColors.Accent)
                             Text("Simulated VW Polo 1.2 TSI", fontSize = 12.sp, color = AppColors.Dim)
+                        }
+                        HorizontalDivider()
+                        Column(
+                            Modifier.fillMaxWidth().clickable {
+                                ObdManager.connect(DemoTransport(older = true))
+                                onDismiss()
+                            }.padding(vertical = 10.dp)
+                        ) {
+                            Text("Demo mode – older petrol car", fontWeight = FontWeight.Bold, color = AppColors.Accent)
+                            Text("Simulated small car from ~2004: slow connection, few values, no VIN", fontSize = 12.sp, color = AppColors.Dim)
                         }
                     }
                 }

@@ -102,6 +102,10 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         db.rawQuery("PRAGMA table_info(cars)", null).use { c ->
             val cols = buildSet { while (c.moveToNext()) add(c.getString(1)) }
             if ("turbo" !in cols) db.execSQL("ALTER TABLE cars ADD COLUMN turbo INTEGER")
+            // v12: what the user set, and how to recognise a car without a VIN.
+            if ("user_name" !in cols) db.execSQL("ALTER TABLE cars ADD COLUMN user_name TEXT")
+            if ("redline" !in cols) db.execSQL("ALTER TABLE cars ADD COLUMN redline INTEGER")
+            if ("signature" !in cols) db.execSQL("ALTER TABLE cars ADD COLUMN signature TEXT")
         }
         db.rawQuery("PRAGMA table_info(rides)", null).use { c ->
             val cols = buildSet { while (c.moveToNext()) add(c.getString(1)) }
@@ -121,7 +125,7 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
     // ------------------------------------------------------------------ cars
 
     private fun readCars(where: String = "", args: Array<String>? = null): List<Car> = readableDatabase.rawQuery(
-        "SELECT id, vin, engine, mass_kg, turbo FROM cars $where ORDER BY id", args,
+        "SELECT id, vin, engine, mass_kg, turbo, user_name, redline, signature FROM cars $where ORDER BY id", args,
     ).use { c ->
         buildList {
             while (c.moveToNext()) add(
@@ -131,6 +135,9 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
                     engine = EngineType.entries.getOrElse(c.getInt(2)) { EngineType.UNKNOWN },
                     massKg = if (c.isNull(3)) null else c.getInt(3),
                     turbo = if (c.isNull(4)) null else c.getInt(4) != 0,
+                    name = c.getString(5),
+                    redline = if (c.isNull(6)) null else c.getInt(6),
+                    signature = c.getString(7),
                 )
             )
         }
@@ -140,38 +147,32 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
 
     fun car(id: Long?): Car? = id?.let { readCars("WHERE id = ?", arrayOf(it.toString())).firstOrNull() }
 
-    /**
-     * The car with this VIN (or, without a VIN, the one known only by its engine type),
-     * created on first sight. A car first known only from older rides (no VIN, same engine)
-     * gets the VIN the first time the real car connects, so its rides stay together.
-     */
+    /** The car that is connected now (see [CarIdentity.match]), created on first sight. */
     @Synchronized
-    fun carFor(vin: String?, engine: EngineType, demo: Boolean = false): Long {
+    fun carFor(vin: String?, engine: EngineType, demo: Boolean = false, signature: String? = null): Long {
         val db = writableDatabase
-        fun find(sql: String, vararg args: String): Long? =
-            db.rawQuery(sql, arrayOf(*args)).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
-        val noVin = "SELECT id FROM cars WHERE vin IS NULL AND engine = ? ORDER BY id LIMIT 1"
-        if (vin != null) {
-            find("SELECT id FROM cars WHERE vin = ?", vin)?.let { return it }
-            if (!demo) {
-                find(noVin, engine.ordinal.toString())?.let { id ->
-                    db.execSQL("UPDATE cars SET vin = ? WHERE id = ?", arrayOf<Any>(vin, id))
-                    return id
-                }
+        CarIdentity.match(cars(), vin, engine, signature, demo)?.let { known ->
+            val news = ContentValues().apply {
+                if (known.vin == null && vin != null) put("vin", vin)
+                if (signature != null && signature != known.signature) put("signature", signature)
             }
-        } else {
-            find(noVin, engine.ordinal.toString())?.let { return it }
+            if (news.size() > 0) db.update("cars", news, "id = ?", arrayOf(known.id.toString()))
+            return known.id
         }
         return db.insert("cars", null, ContentValues().apply {
             vin?.let { put("vin", it) }
+            signature?.let { put("signature", it) }
             put("engine", engine.ordinal)
             // Kept for older databases (NOT NULL); the app shows [Car.label] instead.
             put("name", CarIdentity.label(vin, engine, null))
         })
     }
 
-    fun setCarMass(id: Long, kg: Int) {
-        writableDatabase.execSQL("UPDATE cars SET mass_kg = ? WHERE id = ?", arrayOf<Any>(kg, id))
+    /** What the user can set for a car; null = back to automatic. */
+    fun setCarDetails(id: Long, name: String?, massKg: Int?, redline: Int?) {
+        writableDatabase.execSQL(
+            "UPDATE cars SET user_name = ?, mass_kg = ?, redline = ? WHERE id = ?", arrayOf<Any?>(name, massKg, redline, id),
+        )
     }
 
     fun setCarTurbo(id: Long, turbo: Boolean) {
@@ -548,6 +549,6 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
 
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 11 // 11: cars, rides.car_id; 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
+        const val VERSION = 12 // 12: car name, red line, signature; 11: cars, rides.car_id; 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
     }
 }
