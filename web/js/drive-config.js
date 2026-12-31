@@ -9,7 +9,7 @@
  * While any of them is empty the Drive button stays hidden. See README → "Google Drive backup".
  */
 window.DRIVE_CONFIG = {
-  clientId: "",
-  apiKey: "",
-  appId: "",
+  clientId: "711123948487-13e693hckjck0op0fiekrd743l60o3hp.apps.googleusercontent.com",
+  apiKey: "AIzaSyDpXGIhi5gOfVOrERUVZZLp5wptox8ekkg",
+  appId: "711123948487",
 };
