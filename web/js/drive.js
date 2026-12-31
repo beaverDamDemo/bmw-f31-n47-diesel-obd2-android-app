@@ -86,10 +86,10 @@
     } catch (e) { say(e.message, true); }
   }
 
-  /** "ride_2026-11-28_17-05_12.csv" → "28.11.2026 17:05 · ride 12" */
+  /** "ride_2026-11-28_17-05_12_diesel-turbo.csv" → "28.11.2026 17:05 · ride 12 · diesel turbo" (older files: no type) */
   function rideLabel(name) {
-    const m = /^ride_(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})_(\d+)/.exec(name);
-    return m ? `${+m[3]}.${+m[2]}.${m[1]}  ${m[4]}:${m[5]}  ·  ride ${m[6]}` : name;
+    const m = /^ride_(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})_(\d+)(?:_([a-z-]+))?/.exec(name);
+    return m ? `${+m[3]}.${+m[2]}.${m[1]}  ${m[4]}:${m[5]}  ·  ride ${m[6]}${m[7] ? `  ·  ${m[7].replace("-", " ")}` : ""}` : name;
   }
 
   function showList(files) {

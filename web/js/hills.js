@@ -163,7 +163,7 @@ const RideHills = (() => {
       avgKmh: durationS > 0 ? (lengthM / durationS) * 3.6 : null,
       entryKmh: kmh[i0], exitKmh: kmh[i1],
       gradePct: gainM != null && lengthM > 0 ? (gainM / lengthM) * 100 : null, maxGradePct: maxGrade,
-      peakKw, avgKw, fuelL, l100: fuelL != null && lengthM > 0 ? fuelL / (lengthM / 100000) : null,
+      peakKw, avgKw, fuelL, fuelEst: RideStats.fuelKey(ride) === RideFuel.KEY, l100: fuelL != null && lengthM > 0 ? fuelL / (lengthM / 100000) : null,
       shifts: shiftsIn,
       bandShare: pressed > 0 ? { below: below / pressed, in: inBand / pressed, above: above / pressed, lug: lug / pressed } : null,
       deficit, lagS, heat,
@@ -278,8 +278,8 @@ const RideHills = (() => {
         ["Peak power", r.peakKw, "kW", "Best 5 s, estimated at the wheels"],
         ["Avg power", r.avgKw, "kW", "Estimated at the wheels"],
         ["Steepest", r.maxGradePct, "%"],
-        ["Fuel", r.fuelL != null ? r.fuelL * 1000 : null, "mL"],
-        ["Consumption", r.l100, "L/100 km"],
+        [`Fuel${r.fuelEst ? " (est.)" : ""}`, r.fuelL != null ? r.fuelL * 1000 : null, "mL"],
+        [`Consumption${r.fuelEst ? " (est.)" : ""}`, r.l100, "L/100 km"],
         ["Gear changes", r.shifts || null, ""],
         ["Turbo lag", r.lagS, "s", "Typical time from flooring it to reaching the boost asked for"],
         ["Boost short", r.deficit, "bar", "Average boost below target with the pedal ≥ 80 %"],
@@ -348,7 +348,7 @@ const RideHills = (() => {
           r.avgKmh != null ? Math.round(r.avgKmh) : "—",
           r.entryKmh != null ? Math.round(r.entryKmh) : "—",
           r.peakKw != null ? Math.round(r.peakKw) : "—",
-          r.fuelL != null ? Math.round(r.fuelL * 1000) : "—",
+          r.fuelL != null ? (r.fuelEst ? "≈ " : "") + Math.round(r.fuelL * 1000) : "—",
         ];
         const sw = document.createElement("td");
         sw.innerHTML = `<i class="swatch" style="background:${COLORS[k % COLORS.length]}"></i>`;

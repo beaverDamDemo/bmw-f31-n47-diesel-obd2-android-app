@@ -5,6 +5,7 @@
  */
 const RideLogbook = (() => {
   const fmt = (v, d = 1) => (v == null ? "—" : v.toFixed(d));
+  const est = (r) => (r.fuelEst ? "≈ " : ""); // estimated by this site, not measured
   const A_COLOR = "#338ced";
   const AXIS = "#8b96a3", GRID = "#232c36";
 
@@ -25,6 +26,8 @@ const RideLogbook = (() => {
       maxKmh: s.maxKmh,
       fuelL: s.fuelL,
       l100: s.l100,
+      fuelEst: s.fuelEst,
+      vin: ride.car?.vin || "",
       avgRpm: rpm?.avg ?? null,
       climbs: f.climbs.length,
       shifts: f.shifts.length,
@@ -55,8 +58,8 @@ const RideLogbook = (() => {
     { key: "durationS", label: "Time", text: (r) => clock(r.durationS), num: true },
     { key: "distKm", label: "km", text: (r) => fmt(r.distKm), num: true },
     { key: "avgKmh", label: "Avg km/h", text: (r) => fmt(r.avgKmh, 0), num: true },
-    { key: "l100", label: "L/100 km", text: (r) => fmt(r.l100), num: true },
-    { key: "fuelL", label: "Fuel L", text: (r) => fmt(r.fuelL, 2), num: true },
+    { key: "l100", label: "L/100 km", text: (r) => est(r) + fmt(r.l100), num: true },
+    { key: "fuelL", label: "Fuel L", text: (r) => est(r) + fmt(r.fuelL, 2), num: true },
     { key: "avgRpm", label: "Avg rpm", text: (r) => fmt(r.avgRpm, 0), num: true },
     { key: "climbs", label: "Climbs", text: (r) => (r.climbs ? String(r.climbs) : ""), num: true },
     { key: "regens", label: "DPF regen", text: (r) => (r.regens ? "yes" : ""), num: true },
@@ -115,9 +118,9 @@ const RideLogbook = (() => {
       const byCar = new Map();
       for (const e of list) {
         const s = e.summary;
-        const c = byCar.get(s.car) || { rides: 0, km: 0, s: 0, fuel: 0, fuelKm: 0, regens: 0, climbs: 0 };
+        const c = byCar.get(s.car) || { rides: 0, km: 0, s: 0, fuel: 0, fuelKm: 0, fuelEst: false, regens: 0, climbs: 0 };
         c.rides++; c.km += s.distKm || 0; c.s += s.durationS; c.regens += s.regens; c.climbs += s.climbs;
-        if (s.fuelL != null && s.distKm) { c.fuel += s.fuelL; c.fuelKm += s.distKm; }
+        if (s.fuelL != null && s.distKm) { c.fuel += s.fuelL; c.fuelKm += s.distKm; c.fuelEst ||= s.fuelEst; }
         byCar.set(s.car, c);
       }
       box.replaceChildren(...[...byCar].map(([car, c]) => {
@@ -128,8 +131,8 @@ const RideLogbook = (() => {
           ["Distance", `${fmt(c.km, 0)} km`],
           ["Driving", hours(c.s)],
           ["Avg speed", c.s ? `${fmt(c.km / (c.s / 3600), 0)} km/h` : "—"],
-          ["Consumption", c.fuelKm > 1 ? `${fmt((c.fuel / c.fuelKm) * 100)} L/100 km` : "no fuel data"],
-          ["Fuel", c.fuelKm > 1 ? `${fmt(c.fuel)} L` : "—"],
+          ["Consumption", c.fuelKm > 1 ? `${est(c)}${fmt((c.fuel / c.fuelKm) * 100)} L/100 km` : "no fuel data"],
+          ["Fuel", c.fuelKm > 1 ? `${est(c)}${fmt(c.fuel)} L` : "—"],
           ["Climbs", String(c.climbs)],
         ];
         if (c.regens) rows.push(["DPF regens", `${c.regens} · every ${fmt(c.km / c.regens, 0)} km`]);

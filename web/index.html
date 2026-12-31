@@ -231,6 +231,9 @@
           <span class="dim hint">Drag across a chart to zoom · double-click or Esc to reset · ← → step through the ride</span>
         </div>
         <div id="stats" class="stats"></div>
+        <p id="engine-size" class="dim" hidden><label>Engine size
+          <input id="engine-l" class="mass-input" type="number" min="0.5" max="8.5" step="any"> L</label>
+          <span id="engine-note"></span></p>
         <section id="heat-card" class="card heat-card" hidden>
           <h2>RPM × load <span class="dim">where the engine spent its time · brighter = longer</span></h2>
           <p id="heat-summary" class="dim"></p>
@@ -255,6 +258,7 @@
   <!-- Classic scripts (not modules) so the page also works when opened straight from disk. -->
   <script src="js/csv.js"></script>
   <script src="js/ride.js"></script>
+  <script src="js/fuel.js"></script>
   <script src="js/climbs.js"></script>
   <script src="js/map.js"></script>
   <script src="js/charts.js"></script>

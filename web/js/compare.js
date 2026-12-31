@@ -17,7 +17,7 @@ const RideCompare = (() => {
     { title: "Pedal", unit: "%", keys: ["pedal"] },
     { title: "Load", unit: "%", keys: ["load"] },
     { title: "Boost", unit: "bar", keys: ["boost"] },
-    { title: "Fuel rate", unit: "L/h", keys: ["fuel_rate", "fuel_calc"] },
+    { title: "Fuel rate", unit: "L/h", keys: ["fuel_rate", "fuel_calc", "fuel_est"] },
     { title: "Fuel now", unit: "L/100 km", keys: ["fuel_l100"] },
     { title: "Altitude", unit: "m", keys: ["phone_alt", "alt_m"] },
     { title: "Coolant", unit: "°C", keys: ["coolant"] },
@@ -72,13 +72,14 @@ const RideCompare = (() => {
       const avg = (r, k) => (r.valueKeys.includes(k) ? RideStats.range(r.cols[k], 0, r.n - 1)?.avg ?? null : null);
       const max = (r, k) => (r.valueKeys.includes(k) ? RideStats.range(r.cols[k], 0, r.n - 1)?.max ?? null : null);
       const clock = (s) => { if (s == null) return null; s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+      const est = sa.fuelEst || sb.fuelEst ? " (est.)" : "";
       const rows = [
         ["Time", sa.durationS, sb.durationS, "min:s", clock],
         ["Distance", sa.distKm, sb.distKm, "km"],
         ["Avg speed", sa.avgKmh, sb.avgKmh, "km/h"],
         ["Max speed", sa.maxKmh, sb.maxKmh, "km/h"],
-        ["Fuel", sa.fuelL, sb.fuelL, "L"],
-        ["Consumption", sa.l100, sb.l100, "L/100 km"],
+        [`Fuel${est}`, sa.fuelL, sb.fuelL, "L"],
+        [`Consumption${est}`, sa.l100, sb.l100, "L/100 km"],
         ["Avg RPM", avg(a, "rpm"), avg(b, "rpm"), "rpm"],
         ["Avg pedal", avg(a, "pedal"), avg(b, "pedal"), "%"],
         ["Max boost", sa.maxBoost, sb.maxBoost, "bar"],

@@ -390,7 +390,7 @@
         `+${Math.round(c.gainM)} m over ${(c.lengthM / 1000).toFixed(1)} km (${c.gradePct.toFixed(1)} %)`,
         clock(c.durationS).join(" "),
         c.avgKmh != null ? `${Math.round(c.avgKmh)} km/h` : null,
-        c.fuelL != null ? `${(c.fuelL * 1000).toFixed(0)} mL` : null,
+        c.fuelL != null ? `${RideStats.fuelKey(ride) === RideFuel.KEY ? "≈ " : ""}${(c.fuelL * 1000).toFixed(0)} mL` : null,
         c.avgRpm != null ? `${Math.round(c.avgRpm)} rpm` : null,
       ].filter(Boolean);
       b.textContent = `Climb ${k + 1}: ${bits.join(" · ")}`;
@@ -457,13 +457,15 @@
   function renderStats() {
     const [i0, i1] = range || [0, ride.n - 1];
     const s = RideStats.summary(ride, i0, i1);
+    const est = s.fuelEst ? " (estimated)" : "";
+    showEngineSize();
     const tiles = [
       ["Duration", ...clock(s.durationS)],
       ["Distance", s.distKm, "km"],
       ["Avg speed", s.avgKmh, "km/h"],
       ["Max speed", s.maxKmh, "km/h"],
-      ["Fuel used", s.fuelL, "L"],
-      ["Consumption", s.l100, "L/100 km"],
+      [`Fuel used${est}`, s.fuelL, "L"],
+      [`Consumption${est}`, s.l100, "L/100 km"],
       ["Max RPM", s.maxRpm, "rpm"],
       ["Max boost", s.maxBoost, "bar"],
       ["Max EGT", s.maxEgt, "°C"],
@@ -483,6 +485,34 @@
       el.stats.appendChild(d);
     }
   }
+
+  // ---------- engine size (for the fuel estimate) ----------
+
+  function showEngineSize() {
+    const row = $("engine-size");
+    row.hidden = !RideFuel.possible(ride);
+    if (row.hidden) return;
+    const { litres, source } = RideFuel.engineSize(ride);
+    $("engine-l").value = litres ?? "";
+    $("engine-note").textContent = !litres
+      ? "This car doesn't report fuel use. Enter the engine size to estimate it."
+      : `Fuel is estimated because this car doesn't report it. Expect it to be 10–15 % off.${source === "model" ? " Engine size guessed from the model; change it if it's wrong." : ""}`;
+  }
+
+  $("engine-l").addEventListener("change", async (e) => {
+    const v = Number(e.target.value);
+    if (e.target.value !== "" && !(v >= 0.5 && v <= 8.5)) { showEngineSize(); return; }
+    RideFuel.setEngineSize(ride, v);
+    const keep = range, { text, fileName } = ride;
+    loadText(text, fileName);
+    if (keep) setRange(keep, true);
+    // Logbook lines of the same car were worked out with the old size.
+    const same = (s) => s.vin === (ride.car?.vin || "") && s.car === (ride.car?.label || "Unknown car");
+    for (const entry of library.filter((x) => same(x.summary))) {
+      try { entry.summary = RideLogbook.summarise(parse(await entry.load()), entry.name); } catch { /* file gone: keep the old line */ }
+    }
+    if (library.length) logbook.setEntries(library);
+  });
 
   // ---------- drive review (from the CSV's "# Review – …" lines) ----------
 

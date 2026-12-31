@@ -80,8 +80,10 @@ fun RideSavedDialog(onOpenRide: (Long) -> Unit) {
             TextButton(
                 onClick = {
                     scope.launch {
-                        val r = withContext(Dispatchers.IO) { ObdManager.db.ride(ride.rideId) } ?: return@launch
-                        saveLauncher.launch(CsvExporter.fileName(r))
+                        val name = withContext(Dispatchers.IO) {
+                            ObdManager.db.ride(ride.rideId)?.let { CsvExporter.fileName(it, ObdManager.db.car(it.carId)) }
+                        } ?: return@launch
+                        saveLauncher.launch(name)
                     }
                 },
                 enabled = !saving,

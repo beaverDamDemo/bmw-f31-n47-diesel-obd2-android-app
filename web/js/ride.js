@@ -42,6 +42,7 @@ const RideStats = (() => {
       (c) => c in cols && !NON_VALUES.has(c) && cols[c].some((v) => v != null),
     );
     ride.trackM = track(ride);
+    RideFuel.apply(ride);
     return ride;
   }
 
@@ -74,9 +75,9 @@ const RideStats = (() => {
     return cnt ? { min, max, avg: sum / cnt } : null;
   }
 
-  /** Fuel flow column: the car's own (diesel, some petrol) or the app's calculation from air flow (petrol). */
+  /** Fuel flow column: the car's own (diesel, some petrol) the app's calculation from air flow (petrol), or this site's estimate. */
   function fuelKey(ride) {
-    return ["fuel_rate", "fuel_calc"].find((k) => ride.valueKeys.includes(k)) || null;
+    return ["fuel_rate", "fuel_calc", RideFuel.KEY].find((k) => ride.valueKeys.includes(k)) || null;
   }
 
   /** Fuel in litres from the L/h rate, integrated over time. */
@@ -108,6 +109,7 @@ const RideStats = (() => {
       avgKmh: distKm != null && durationS > 0 ? distKm / (durationS / 3600) : null,
       maxKmh: speedKey ? range(c[speedKey], i0, i1)?.max ?? null : null,
       fuelL: fuel,
+      fuelEst: fuel != null && fuelKey(ride) === RideFuel.KEY,
       l100: fuel != null && distKm > 0.5 ? (fuel / distKm) * 100 : null,
       maxBoost: has("boost") ? range(c.boost, i0, i1)?.max ?? null : null,
       maxRpm: has("rpm") ? range(c.rpm, i0, i1)?.max ?? null : null,

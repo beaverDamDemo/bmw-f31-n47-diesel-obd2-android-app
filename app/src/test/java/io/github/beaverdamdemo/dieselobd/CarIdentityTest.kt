@@ -67,6 +67,17 @@ class CarIdentityTest {
         assertEquals(1250, polo.massOrDefault)
     }
 
+    @Test fun fileNameTellsTheEngine() {
+        val ride = io.github.beaverdamdemo.dieselobd.data.Ride(7, 0L, 1000L, 0, 0.0, null, null, "OBDII", 1)
+        fun end(car: Car?) = io.github.beaverdamdemo.dieselobd.data.CsvExporter.fileName(ride, car).substringAfter("_7")
+        assertEquals("_diesel-turbo.csv", end(Car(1, null, EngineType.DIESEL, true, null)))
+        assertEquals("_petrol-turbo.csv", end(Car(1, null, EngineType.PETROL, true, null, name = "My / car")))
+        assertEquals("_petrol.csv", end(Car(1, null, EngineType.PETROL, false, null)))
+        assertEquals("_petrol.csv", end(Car(1, null, EngineType.PETROL, null, null)))
+        assertEquals(".csv", end(Car(1, null, EngineType.UNKNOWN, true, null)))
+        assertEquals(".csv", end(null))
+    }
+
     @Test fun csvNamesTheCar() {
         val ride = io.github.beaverdamdemo.dieselobd.data.Ride(7, 0L, 1000L, 0, 0.0, null, null, "OBDII", 1)
         val car = Car(1, "WBA8K11090K123456", EngineType.DIESEL, true, null)

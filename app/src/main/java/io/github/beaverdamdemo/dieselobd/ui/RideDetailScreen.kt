@@ -187,7 +187,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
                 }
             }, enabled = s.isNotEmpty()) { Text("Share CSV") }
             OutlinedButton(
-                onClick = { webAfterSave = false; saveLauncher.launch(CsvExporter.fileName(r)) },
+                onClick = { webAfterSave = false; saveLauncher.launch(CsvExporter.fileName(r, car)) },
                 enabled = s.isNotEmpty() && !saving,
             ) { Text(if (saving) "Saving…" else "Save to…") }
             OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete", color = AppColors.Bad) }
@@ -209,7 +209,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
                         openRideViewer(context)
                     } else {
                         webAfterSave = true
-                        saveLauncher.launch(CsvExporter.fileName(r))
+                        saveLauncher.launch(CsvExporter.fileName(r, car))
                     }
                 },
                 enabled = s.isNotEmpty() && !saving,

@@ -190,7 +190,7 @@ const RideFacts = (() => {
       part: i0 === 0 && i1 === ride.n - 1 ? "whole ride" : "selected part of the ride",
       summary: {
         duration_min: round(s.durationS / 60), distance_km: round(s.distKm), avg_kmh: round(s.avgKmh, 0), max_kmh: round(s.maxKmh, 0),
-        fuel_l: round(s.fuelL, 2), l_per_100km: round(s.l100), max_rpm: round(s.maxRpm, 0),
+        fuel_l: round(s.fuelL, 2), l_per_100km: round(s.l100), ...(s.fuelEst ? { fuel_note: "fuel is estimated from intake pressure and engine size, not measured" } : {}), max_rpm: round(s.maxRpm, 0),
       },
       value_names: names,
       ranges,

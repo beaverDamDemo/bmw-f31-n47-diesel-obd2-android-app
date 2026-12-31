@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
+import io.github.beaverdamdemo.dieselobd.obd.EngineType
 import io.github.beaverdamdemo.dieselobd.obd.SAMPLE_VALUE_KEYS
 import io.github.beaverdamdemo.dieselobd.obd.ValueDoc
 import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
@@ -83,10 +84,16 @@ object CsvExporter {
         return sb.toString()
     }
 
-    /** e.g. ride_2026-11-28_17-05_12.csv */
-    fun fileName(ride: Ride): String {
+    /** e.g. ride_2026-11-28_17-05_12_diesel-turbo.csv; the engine part is left out when not known. */
+    fun fileName(ride: Ride, car: Car?): String {
         val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date(ride.startMs))
-        return "ride_${stamp}_${ride.id}.csv"
+        val engine = when (car?.engine) {
+            EngineType.DIESEL -> "_diesel"
+            EngineType.PETROL -> "_petrol"
+            else -> ""
+        }
+        val turbo = if (engine.isNotEmpty() && car?.turbo == true) "-turbo" else ""
+        return "ride_${stamp}_${ride.id}$engine$turbo.csv"
     }
 
     /**
@@ -102,7 +109,7 @@ object CsvExporter {
     /** Writes the ride to a CSV file in the cache and returns a share intent for it. */
     fun shareIntent(context: Context, ride: Ride, samples: List<Sample>, car: Car?): Intent {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, fileName(ride))
+        val file = File(dir, fileName(ride, car))
         file.writeText(toCsv(samples, ride, car))
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {

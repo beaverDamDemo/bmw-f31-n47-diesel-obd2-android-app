@@ -21,7 +21,7 @@ const RideCharts = (() => {
     { id: "boost_abs", title: "Boost (absolute)", keys: ["boost_act", "boost_cmd"] },
     { id: "vgt", title: "Turbo vanes", keys: ["vgt_act", "vgt_cmd"] },
     { id: "rail", title: "Rail pressure", keys: ["rail_act", "rail_cmd", "rail"] },
-    { id: "fuel", title: "Fuel rate", keys: ["fuel_rate", "fuel_calc"], on: true },
+    { id: "fuel", title: "Fuel rate", keys: ["fuel_rate", "fuel_calc", "fuel_est"], on: true },
     { id: "temps", title: "Coolant & oil", keys: ["coolant", "oil"], on: true },
     { id: "air_temps", title: "Air temperatures", keys: ["iat", "cac_temp", "ambient"] },
     { id: "egt", title: "Exhaust temperatures", keys: ["egt", "dpf_temp", "cat_temp"] },
