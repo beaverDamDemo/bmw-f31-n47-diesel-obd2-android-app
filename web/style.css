@@ -284,3 +284,25 @@ select {
 .band-bar .band-in { background: #2fb37a; }
 .band-bar .band-above { background: #d9b200; }
 .band-text { margin: 0 0 4px; font-size: 12px; }
+
+/* ---------- explain with a local AI ---------- */
+.ai-card { padding: 12px 14px; }
+.ai-card h2 { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.ai-card h2 .dim { font-weight: 400; margin-left: 6px; }
+.ai-card a { color: var(--accent); }
+.ai-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ai-bar input { flex: 1; min-width: 160px; height: 32px; padding: 0 10px; border-radius: 8px;
+  border: 1px solid var(--outline); background: var(--tile); color: var(--text); font: inherit; }
+.ai-bar select { max-width: 220px; height: 28px; }
+#ai-status { margin: 8px 0 0 !important; }
+.ai-help { margin-top: 8px; font-size: 13px; }
+.ai-help code { overflow-wrap: anywhere; color: var(--accent); }
+.ai-help ol { margin: 6px 0; padding-left: 20px; }
+.ai-item { margin: 12px 0; }
+.ai-q { font-size: 12px; font-weight: 600; color: var(--accent); }
+.ai-a { line-height: 1.55; overflow-wrap: anywhere; }
+.ai-a p { margin: 6px 0; } .ai-a h3 { font-size: 14px; margin-top: 10px; } .ai-a ul { margin: 6px 0; padding-left: 20px; }
+#ai-form { margin-top: 10px; }
+#ai-facts-box { margin-top: 10px; font-size: 12px; } #ai-facts-box summary { cursor: pointer; }
+#ai-facts { max-height: 300px; overflow: auto; margin: 6px 0 0; }
+.ai-note { margin: 8px 0 0; font-size: 12px; }

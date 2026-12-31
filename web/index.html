@@ -190,6 +190,32 @@
           <p id="found-summary" class="dim"></p>
           <ul id="climb-list" class="climb-list"></ul>
         </section>
+        <section id="ai-card" class="card ai-card">
+          <h2>Explain with AI <span class="dim">runs on your own computer</span></h2>
+          <div class="ai-bar">
+            <button id="ai-explain" class="btn small primary">Explain this ride</button>
+            <button id="ai-stop" class="btn small" hidden>Stop</button>
+            <label id="ai-model-row" class="dim" hidden>Model <select id="ai-model"></select></label>
+          </div>
+          <p id="ai-status" class="dim" role="status" hidden></p>
+          <div id="ai-help" class="ai-help" hidden>
+            <p>This needs the free program <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> on this computer:</p>
+            <ol>
+              <li>Install and start Ollama, then run <code>ollama pull gemma4:12b</code> (for a graphics card with about 12 GB).</li>
+              <li>Allow this website: add <code id="ai-origin"></code> to the environment variable <code>OLLAMA_ORIGINS</code>.
+                Keep addresses that are already there and separate them with a comma. Then quit Ollama and start it again.</li>
+              <li>If the browser asks to access devices or apps on your local network, allow it.</li>
+            </ol>
+          </div>
+          <div id="ai-log" class="ai-log"></div>
+          <form id="ai-form" class="ai-bar">
+            <input id="ai-question" type="text" maxlength="500" autocomplete="off" aria-label="Your question about the ride"
+                   placeholder="Ask, e.g. how hot did the intake air get uphill?">
+            <button id="ai-send" class="btn small">Ask</button>
+          </form>
+          <details id="ai-facts-box" hidden><summary class="dim">Numbers given to the AI</summary><pre id="ai-facts"></pre></details>
+          <p class="dim ai-note">The numbers are calculated by this page; the AI only explains them and can be wrong.</p>
+        </section>
         <section id="review-card" class="card review-card" hidden>
           <h2>Drive review</h2>
           <dl id="review" class="review"></dl>
@@ -236,6 +262,8 @@
   <script src="js/logbook.js"></script>
   <script src="js/compare.js"></script>
   <script src="js/hills.js"></script>
+  <script src="js/facts.js"></script>
+  <script src="js/explain.js"></script>
   <script src="js/main.js"></script>
   <script src="js/drive-config.js"></script>
   <script src="js/drive.js"></script>

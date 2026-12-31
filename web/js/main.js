@@ -216,6 +216,13 @@
     } catch (err) { showError(`${f.name}: ${err.message}`); }
   });
 
+  // ---------- explain with a local AI ----------
+
+  const explain = new RideExplain.View(() => {
+    const [i0, i1] = range || [0, ride.n - 1];
+    return { ride, i0, i1 };
+  });
+
   // ---------- viewer ----------
 
   function rideTitle() {
@@ -264,6 +271,7 @@
     cursor = null;
     chartStack.render(ride, panels);
     setRange(null, true);
+    explain.reset();
     showReadout(null);
   }
 
@@ -329,6 +337,7 @@
       el.rangeLabel.textContent = "Whole ride";
     }
     renderStats();
+    explain.rangeChanged();
     heatView.setRange(ride, ...(r || [0, ride.n - 1]));
   }
   el.rangeReset.addEventListener("click", () => setRange(null, true));
