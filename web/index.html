@@ -30,30 +30,32 @@
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
       </svg>
-      <h1>Drop ride CSVs here</h1>
-      <p>In the DieselScope app open Rides → a ride → <b>Share CSV</b> or <b>Save to…</b>, then drop the file here.
-        Drop <b>several</b> at once for a logbook of all of them.</p>
-      <div class="actions">
-        <label class="btn primary">Choose files
-          <input id="file" type="file" accept=".csv,text/csv" multiple hidden>
-        </label>
-        <button id="sample" class="btn">Try a sample ride</button>
-      </div>
+      <h1>Open your rides</h1>
+      <p class="lead">See a DieselScope ride on the map with linked charts.</p>
       <div id="drive" class="drive" hidden>
-        <button id="drive-open" class="btn">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+        <button id="drive-open" class="btn primary big">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M8 3h8l6 10-4 7H6l-4-7z"/><path d="M8 3l6 10h8M2 13h12l-4 7"/>
           </svg>
           Open from Google Drive
         </button>
+        <p class="fine">Rides are there if <b>Back up rides to Google Drive</b> is on (app → App tab).</p>
+        <p id="drive-msg" class="fine" hidden></p>
         <ul id="drive-list" class="drive-list" hidden></ul>
         <button id="drive-browse" class="btn small ghost" hidden>Browse Google Drive…</button>
-        <p id="drive-msg" class="fine" hidden></p>
+        <div class="or" aria-hidden="true">or</div>
       </div>
-      <p class="fine">Your file is read only in this browser tab. Nothing is uploaded.
-        With <b>Back up rides to Google Drive</b> on (app → App tab), rides also appear under “Open from Google Drive”.</p>
-      <p class="fine"><a href="privacy.html" style="color:inherit">Privacy policy</a></p>
+      <div class="actions">
+        <label class="btn">Choose files
+          <input id="file" type="file" accept=".csv,text/csv" multiple hidden>
+        </label>
+        <span class="dim">or drop ride CSVs here, several for a logbook</span>
+      </div>
+      <p class="fine">Get a CSV in the app: Rides → a ride → <b>Share CSV</b> or <b>Save to…</b><br>
+        Files are read only in this browser tab. Nothing is uploaded to this website.</p>
+      <p class="fine start-links"><button id="sample" class="linklike">Try a sample ride</button>
+        <span aria-hidden="true">·</span> <a href="privacy.html">Privacy policy</a></p>
       <p id="progress" class="fine" hidden></p>
       <p id="error" class="error" role="alert" hidden></p>
     </div>
@@ -105,7 +107,8 @@
         <section class="card map-card"><div id="cmp-map" class="cmp-map"></div></section>
       </div>
       <div class="col-charts">
-        <p class="dim hint cmp-hint">The same spot on the road is at the same place on every chart · drag to zoom · double-click to reset</p>
+        <div class="range-bar"><button id="cmp-reset" class="btn small primary" hidden>Reset zoom</button>
+          <span class="dim hint">The same spot on the road is at the same place on every chart · drag to zoom · double-click or Esc to reset</span></div>
         <div id="cmp-charts" class="charts"></div>
       </div>
     </div>
@@ -147,7 +150,8 @@
       </div>
       <div class="col-charts">
         <div id="hl-stats" class="stats"></div>
-        <p class="dim hint cmp-hint">Over distance from the bottom · drag to zoom · double-click to reset · power is estimated from speed, slope and weight</p>
+        <div class="range-bar"><button id="hl-reset" class="btn small primary" hidden>Reset zoom</button>
+          <span class="dim hint">Over distance from the bottom · drag to zoom · double-click or Esc to reset · power is estimated from speed, slope and weight</span></div>
         <div id="hl-charts" class="charts"></div>
       </div>
     </div>
@@ -195,7 +199,8 @@
       <div class="col-charts">
         <div class="range-bar">
           <span id="range-label">Whole ride</span>
-          <button id="range-reset" class="btn small" hidden>Show whole ride</button>
+          <button id="range-out" class="btn small" title="Show twice as much" hidden>− Zoom out</button>
+          <button id="range-reset" class="btn small primary" hidden>Show whole ride</button>
           <button id="range-save" class="btn small" hidden>Save selection as CSV</button>
           <span class="dim hint">Drag across a chart to zoom · double-click or Esc to reset · ← → step through the ride</span>
         </div>

@@ -539,10 +539,17 @@ const RideHills = (() => {
       if (!this.map.hasLayer(this.marker)) this.marker.addTo(this.map);
     }
 
+    /** Back to the whole stretch on every chart. */
+    resetZoom() {
+      for (const u of this.charts) if (!u.isScatter) u.setScale("x", { min: u.data[0][0], max: u.data[0][u.data[0].length - 1] });
+    }
+
     zoomed(src) {
       if (this.syncing) return;
       this.syncing = true;
       const { min, max } = src.scales.x;
+      const xs = src.data[0];
+      document.getElementById("hl-reset").hidden = min <= xs[0] && max >= xs[xs.length - 1];
       for (const u of this.charts) if (u !== src && !u.isScatter) u.setScale("x", { min, max });
       this.syncing = false;
     }

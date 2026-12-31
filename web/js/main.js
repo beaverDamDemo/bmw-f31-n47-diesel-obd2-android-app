@@ -6,7 +6,7 @@
     error: $("error"), another: $("open-another"), title: $("ride-title"), sub: $("ride-sub"),
     colorBy: $("color-by"), rampMin: $("ramp-min"), rampMax: $("ramp-max"), rampBar: $("ramp-bar"),
     noGps: $("no-gps"), readout: $("readout"), readoutTime: $("readout-time"), readoutHint: $("readout-hint"),
-    rangeLabel: $("range-label"), rangeReset: $("range-reset"), stats: $("stats"), chips: $("chips"),
+    rangeLabel: $("range-label"), rangeReset: $("range-reset"), rangeOut: $("range-out"), stats: $("stats"), chips: $("chips"),
     charts: $("charts"), rangeSave: $("range-save"),
   };
   const fmt = RideCharts.fmt;
@@ -320,6 +320,7 @@
     if (fromUser) chartStack.setRange(r ? [ride.t[r[0]], ride.t[r[1]]] : null);
     mapView.setRange(r);
     el.rangeReset.hidden = !r;
+    el.rangeOut.hidden = !r;
     el.rangeSave.hidden = !r;
     if (r) {
       const t = (i) => new Date(ride.t[i] * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -331,6 +332,16 @@
     heatView.setRange(ride, ...(r || [0, ride.n - 1]));
   }
   el.rangeReset.addEventListener("click", () => setRange(null, true));
+  /** Twice the time around the middle of the selection; the whole ride once that covers it. */
+  el.rangeOut.addEventListener("click", () => {
+    if (!range) return;
+    const [t0, t1] = [ride.t[range[0]], ride.t[range[1]]];
+    const add = Math.max((t1 - t0) / 2, 2);
+    const i0 = RideStats.indexAt(ride, t0 - add), i1 = RideStats.indexAt(ride, t1 + add);
+    setRange(i0 <= 0 && i1 >= ride.n - 1 ? null : [i0, i1], true);
+  });
+  $("cmp-reset").addEventListener("click", () => compareView.resetZoom());
+  $("hl-reset").addEventListener("click", () => hillView.resetZoom());
 
   /** Saves the zoomed part as its own ride CSV (same format, so the app and this viewer read it). */
   el.rangeSave.addEventListener("click", () => {
@@ -397,6 +408,8 @@
   }
 
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && view === "compare") { compareView.resetZoom(); return; }
+    if (e.key === "Escape" && view === "hills") { hillView.resetZoom(); return; }
     if (view !== "viewer" || !ride || e.ctrlKey || e.metaKey || e.altKey) return;
     // Typing in a field keeps its keys; a focused button (e.g. after a click) doesn't use these.
     if (e.target.closest?.("input, select, textarea")) return;
