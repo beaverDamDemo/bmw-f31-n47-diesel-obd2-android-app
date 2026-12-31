@@ -104,7 +104,7 @@
       }
     }
     progress("");
-    const known = new Set(library.map((e) => `${e.name}|${e.summary.start}`));
+    const known = new Set((add ? library : []).map((e) => `${e.name}|${e.summary.start}`));
     library = (add ? library : []).concat(added.filter((e) => !known.has(`${e.name}|${e.summary.start}`)));
     if (!library.length) { showError(`None of the files could be read as a DieselScope ride (${failed.join(", ")}).`); return; }
     logbook.setEntries(library);

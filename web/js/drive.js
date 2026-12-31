@@ -141,11 +141,14 @@
       .setDeveloperKey(cfg.apiKey)
       .setOAuthToken(token)
       .addView(view)
-      .setTitle("Choose a DieselScope ride (folder “DieselScope rides”)")
+      .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+      .setTitle("Choose one or more rides (folder “DieselScope rides”)")
       .setCallback((data) => {
         if (data.action !== google.picker.Action.PICKED) return;
-        const doc = data.docs[0];
-        openFile(doc.id, doc.name);
+        // Picking a file also lets this site see it from now on, so it is in the list next time.
+        const docs = data.docs;
+        if (docs.length === 1) openFile(docs[0].id, docs[0].name);
+        else openAll(docs.slice(0, MAX_TOGETHER));
       })
       .build()
       .setVisible(true);
@@ -163,7 +166,8 @@
       await getToken();
       const files = await listRides();
       showList(files);
-      if (files.length) say(`${files.length} ride(s) found in your Drive. Pick one, compare them together, or browse for another.`);
+      if (files.length > 1) say(`${files.length} rides found in your Drive. Pick one, or compare them together.`);
+      else if (files.length) say("This website can see only 1 ride in your Drive so far. To add others, click “Choose several rides…” and tick them.");
       else { say(""); openPicker(); } // Nothing visible yet: let the user pick a ride.
     } catch (e) { say(e.message, true); }
   });
