@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DieselScope – Privacy policy</title>
+  <meta name="description" content="What the DieselScope app and ride viewer website do with your data.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .policy { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; font-size: 16px; line-height: 1.6; }
+    .policy h2 { margin-top: 28px; font-size: 19px; }
+    .policy a { color: var(--accent); }
+    .policy li { margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./">
+      <img src="favicon.svg" alt="" width="24" height="24">
+      <span class="word"><b>DIESEL</b><span>SCOPE</span></span>
+    </a>
+    <span class="section">Privacy policy</span>
+  </header>
+  <main class="policy">
+    <h1>Privacy policy</h1>
+    <p class="dim">Last updated: 31 December 2026</p>
+    <p>This policy covers the DieselScope Android app and the DieselScope ride viewer website.
+      The developer runs no server that collects your rides. There are no ads and no analytics in the app or the website.</p>
+
+    <h2>What the app records</h2>
+    <p>When you record a ride, the app stores these on your phone:</p>
+    <ul>
+      <li>engine and driving data read from the car through the OBD adapter;</li>
+      <li>the GPS route, speed and altitude, if you allow location access;</li>
+      <li>details of the car, such as its name, weight and vehicle identification number (VIN), if available.</li>
+    </ul>
+    <p>Exported ride files (CSV) contain this data, including the route and the VIN. Keep that in mind when you share one.</p>
+
+    <h2>Google Drive</h2>
+    <p>Google Drive backup is optional and off until you turn it on. If you do:</p>
+    <ul>
+      <li>the app uploads each finished ride as a CSV file to a “DieselScope rides” folder in your own Google Drive;</li>
+      <li>the website can list and open ride files from your Drive after you sign in. They are downloaded from Google straight to your browser;</li>
+      <li>DieselScope uses the <code>drive.file</code> permission. It can only access files that DieselScope created or that you picked for it, not the rest of your Drive.</li>
+    </ul>
+    <p>Data from Google Drive is used only to back up your rides and show them to you. The developer does not receive it, and it is not sold,
+      used for advertising or passed to anyone else.</p>
+
+    <h2>The website</h2>
+    <ul>
+      <li>Ride files are read in your browser and are not uploaded to the website.</li>
+      <li>A car weight you enter is saved in your browser's local storage.</li>
+      <li>Your browser contacts other services to load the page: GitHub Pages (hosting), unpkg and jsDelivr (program libraries),
+        OpenStreetMap (map images) and Google (sign-in and Drive). As with any website, they can see your IP address.
+        OpenStreetMap can also tell which map area you are viewing.</li>
+    </ul>
+
+    <h2>App updates and phone backup</h2>
+    <p>The app contacts GitHub to check for and download new versions. Ride data is not sent.
+      If Android's own backup is turned on, your phone may include app data in it, under your phone's settings.</p>
+
+    <h2>Deleting data and removing access</h2>
+    <ul>
+      <li>Delete rides in the app, or uninstall it, to remove them from the phone.</li>
+      <li>Delete the files in the “DieselScope rides” folder to remove them from Google Drive.</li>
+      <li>Turn off backup in the app, and remove DieselScope under
+        <a href="https://myaccount.google.com/connections">your Google Account connections</a>, to end its access.</li>
+      <li>Clear this site's data in your browser to remove saved car weights.</li>
+    </ul>
+
+    <h2>Contact</h2>
+    <p>Write to the support email shown on the Google sign-in screen, or open an issue on
+      <a href="https://github.com/beaverDamDemo/bmw-f31-n47-diesel-obd2-android-app/issues">GitHub</a>
+      (issues are public, so don't include personal data).</p>
+  </main>
+</body>
+</html>
