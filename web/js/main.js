@@ -85,15 +85,20 @@
       try { loadText(await readFile(files[0]), files[0].name); } catch (e) { showError(e.message); }
       return;
     }
+    await loadMany(files.map((f) => ({ name: f.name, load: () => readFile(f) })), add);
+  }
+
+  /** Reads rides into the logbook. items: [{name, load: async () => text}] */
+  async function loadMany(items, add) {
     if (view !== "start" && view !== "logbook") showView("start");
     el.error.hidden = true;
     const added = [], failed = [];
-    for (const [k, f] of files.entries()) {
-      progress(`Reading ${k + 1} of ${files.length}: ${f.name}…`);
+    for (const [k, f] of items.entries()) {
+      progress(`Reading ${k + 1} of ${items.length}: ${f.name}…`);
       await new Promise((r) => setTimeout(r)); // let the page show the progress
       try {
-        const r = parse(await readFile(f));
-        added.push({ name: f.name, summary: RideLogbook.summarise(r, f.name), load: () => readFile(f) });
+        const r = parse(await f.load());
+        added.push({ name: f.name, summary: RideLogbook.summarise(r, f.name), load: f.load });
       } catch (e) {
         failed.push(f.name);
       }
@@ -106,7 +111,7 @@
     showView("logbook");
     if (failed.length) {
       const note = $("lb-title");
-      note.textContent += ` · skipped ${failed.length} file(s) that aren't rides: ${failed.join(", ")}`;
+      note.textContent += ` · skipped ${failed.length} file(s) that couldn't be read as rides: ${failed.join(", ")}`;
     }
   }
 
@@ -115,7 +120,7 @@
   }
 
   // For js/drive.js ("Open from Google Drive").
-  window.DieselScopeViewer = { loadText, showError };
+  window.DieselScopeViewer = { loadText, loadMany, showError };
 
   el.file.addEventListener("change", () => { loadFiles(el.file.files, { add: false }); el.file.value = ""; });
   $("lb-add").addEventListener("change", (e) => { loadFiles(e.target.files, { add: true }); e.target.value = ""; });
@@ -459,6 +464,7 @@
     const s = RideStats.summary(ride, i0, i1);
     const est = s.fuelEst ? " (estimated)" : "";
     showEngineSize();
+    showEco(i0, i1, s);
     const tiles = [
       ["Duration", ...clock(s.durationS)],
       ["Distance", s.distKm, "km"],
@@ -484,6 +490,15 @@
       d.append(lab, val);
       el.stats.appendChild(d);
     }
+  }
+
+  // ---------- saving fuel ----------
+
+  function showEco(i0, i1, s) {
+    const own = RideLogbook.summarise(ride, ride.fileName);
+    const others = library.map((e) => e.summary).filter((x) => RideEco.carKey(x) === RideEco.carKey(own) && x.start !== own.start);
+    $("eco-part").textContent = range ? "selected part" : "";
+    RideEco.renderRide($("eco-card"), RideEco.of(ride, i0, i1), s.fuelEst, s.l100, others, range ? null : own);
   }
 
   // ---------- engine size (for the fuel estimate) ----------

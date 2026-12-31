@@ -17,6 +17,9 @@
 
   let token = null, tokenExpires = 0, tokenClient = null, googleReady = false;
 
+  const all = document.getElementById("drive-all");
+  const MAX_TOGETHER = 40; // about 1 MB each
+
   function say(text, isError = false) {
     msg.textContent = text;
     msg.className = isError ? "error" : "fine";
@@ -72,17 +75,31 @@
   async function listRides() {
     const q = encodeURIComponent("name contains 'ride_' and mimeType = 'text/csv' and trashed = false");
     const fields = encodeURIComponent("files(id,name,createdTime,size)");
-    const res = await drive(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=createdTime%20desc&pageSize=30`);
+    const res = await drive(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=createdTime%20desc&pageSize=100`);
     return (await res.json()).files || [];
+  }
+
+  async function download(id) {
+    await getToken();
+    return (await drive(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`)).text();
+  }
+
+  /** The newest rides together in the logbook. */
+  async function openAll(files) {
+    all.disabled = true;
+    try {
+      await getToken();
+      say("");
+      await window.DieselScopeViewer.loadMany(files.map((f) => ({ name: f.name, load: () => download(f.id) })), false);
+    } catch (e) { say(e.message, true); } finally { all.disabled = false; }
   }
 
   async function openFile(id, name) {
     say(`Downloading ${name}…`);
     try {
-      await getToken();
-      const res = await drive(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`);
+      const text = await download(id);
       say("");
-      window.DieselScopeViewer.loadText(await res.text(), name);
+      window.DieselScopeViewer.loadText(text, name);
     } catch (e) { say(e.message, true); }
   }
 
@@ -108,6 +125,10 @@
       return li;
     }));
     list.hidden = files.length === 0;
+    const newest = files.slice(0, MAX_TOGETHER);
+    all.hidden = files.length < 2;
+    all.textContent = files.length > MAX_TOGETHER ? `Compare the newest ${MAX_TOGETHER} rides` : `Compare all ${files.length} rides`;
+    all.onclick = () => openAll(newest);
     browse.hidden = false;
   }
 
@@ -142,7 +163,7 @@
       await getToken();
       const files = await listRides();
       showList(files);
-      if (files.length) say(`${files.length} ride(s) found in your Drive. Pick one, or browse for another.`);
+      if (files.length) say(`${files.length} ride(s) found in your Drive. Pick one, compare them together, or browse for another.`);
       else { say(""); openPicker(); } // Nothing visible yet: let the user pick a ride.
     } catch (e) { say(e.message, true); }
   });

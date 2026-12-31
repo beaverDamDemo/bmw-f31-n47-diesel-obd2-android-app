@@ -306,3 +306,18 @@ select {
 #ai-facts-box { margin-top: 10px; font-size: 12px; } #ai-facts-box summary { cursor: pointer; }
 #ai-facts { max-height: 300px; overflow: auto; margin: 6px 0 0; }
 .ai-note { margin: 8px 0 0; font-size: 12px; }
+
+/* Saving fuel */
+.eco-card { padding: 14px 16px; }
+.eco-card h2 { font-size: 15px; margin-bottom: 8px; }
+.eco-card h3 { font-size: 13px; margin: 12px 0 4px; }
+.eco-card p { margin: 10px 0 0; }
+.eco-table { margin-bottom: 8px; }
+.eco-table th, .eco-table td { padding: 5px 8px 5px 0; }
+.eco-card .eco-table tbody tr { cursor: default; }
+.eco-card .eco-table td:first-child { white-space: normal; }
+.eco-good { color: #2fb37a; }
+.eco-bad { color: #e08a4f; }
+.eco-tips { margin: 0; padding-left: 18px; }
+.eco-tips li + li { margin-top: 4px; }
+.eco-list { grid-template-columns: repeat(auto-fill, minmax(min(620px, 100%), 1fr)); }

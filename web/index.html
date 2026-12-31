@@ -43,6 +43,7 @@
         <p class="fine">Rides are there if <b>Back up rides to Google Drive</b> is on (app → App tab).</p>
         <p id="drive-msg" class="fine" hidden></p>
         <ul id="drive-list" class="drive-list" hidden></ul>
+        <button id="drive-all" class="btn small" hidden></button>
         <button id="drive-browse" class="btn small ghost" hidden>Browse Google Drive…</button>
         <div class="or" aria-hidden="true">or</div>
       </div>
@@ -73,6 +74,10 @@
     </div>
     <div id="lb-cars" class="lb-cars"></div>
     <div id="lb-trends" class="lb-trends"></div>
+    <section id="lb-eco" class="lb-hills" hidden>
+      <div class="lb-bar"><h2>Same trip, less fuel</h2><span id="lb-eco-note" class="dim"></span></div>
+      <div id="lb-eco-list" class="lb-hill-list eco-list"></div>
+    </section>
     <section id="lb-hills" class="lb-hills" hidden>
       <div class="lb-bar"><h2>Hill climbs</h2><span id="lb-hills-note" class="dim"></span></div>
       <div id="lb-hill-list" class="lb-hill-list"></div>
@@ -190,6 +195,10 @@
           <p id="found-summary" class="dim"></p>
           <ul id="climb-list" class="climb-list"></ul>
         </section>
+        <section id="eco-card" class="card eco-card" hidden>
+          <h2>Saving fuel <span id="eco-part" class="dim"></span></h2>
+          <div id="eco-body"></div>
+        </section>
         <section id="ai-card" class="card ai-card">
           <h2>Explain with AI <span class="dim">runs on your own computer</span></h2>
           <div class="ai-bar">
@@ -263,6 +272,7 @@
   <script src="js/map.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/heatmap.js"></script>
+  <script src="js/eco.js"></script>
   <script src="js/logbook.js"></script>
   <script src="js/compare.js"></script>
   <script src="js/hills.js"></script>

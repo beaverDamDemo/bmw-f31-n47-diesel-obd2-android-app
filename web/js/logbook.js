@@ -9,13 +9,15 @@ const RideLogbook = (() => {
   const A_COLOR = "#338ced";
   const AXIS = "#8b96a3", GRID = "#232c36";
 
+  const at = (ride, i) => [ride.cols.lat[i], ride.cols.lon[i]];
+
   /** One line of the logbook from a parsed + prepared ride. */
   function summarise(ride, name) {
     const s = RideStats.summary(ride, 0, ride.n - 1);
     const f = RideFindings.of(ride);
     const m = /ride (\d+) started/.exec(ride.title);
     const rpm = ride.valueKeys.includes("rpm") ? RideStats.range(ride.cols.rpm, 0, ride.n - 1) : null;
-    return {
+    const line = {
       name,
       rideNo: m ? Number(m[1]) : null,
       start: ride.t[0],
@@ -29,6 +31,11 @@ const RideLogbook = (() => {
       fuelEst: s.fuelEst,
       vin: ride.car?.vin || "",
       avgRpm: rpm?.avg ?? null,
+      eco: RideEco.of(ride),
+      coastPct: null, changes: null, // filled below, for sorting
+      // Where the trip starts and ends, to find the same trip in other rides.
+      from: ride.gps.length ? at(ride, ride.gps[0]) : null,
+      to: ride.gps.length ? at(ride, ride.gps[ride.gps.length - 1]) : null,
       climbs: f.climbs.length,
       shifts: f.shifts.length,
       regens: f.regens.length,
@@ -39,6 +46,9 @@ const RideLogbook = (() => {
         climbRate: c.durationS > 0 ? c.gainM / (c.durationS / 60) : null,
       })),
     };
+    line.coastPct = line.eco?.coastPct ?? null;
+    line.changes = line.eco?.changes ?? null;
+    return line;
   }
 
   function hours(s) {
@@ -60,6 +70,8 @@ const RideLogbook = (() => {
     { key: "avgKmh", label: "Avg km/h", text: (r) => fmt(r.avgKmh, 0), num: true },
     { key: "l100", label: "L/100 km", text: (r) => est(r) + fmt(r.l100), num: true },
     { key: "fuelL", label: "Fuel L", text: (r) => est(r) + fmt(r.fuelL, 2), num: true },
+    { key: "coastPct", label: "No fuel %", text: (r) => fmt(r.coastPct, 0), num: true },
+    { key: "changes", label: "Speed changes", text: (r) => fmt(r.changes, 0), num: true },
     { key: "avgRpm", label: "Avg rpm", text: (r) => fmt(r.avgRpm, 0), num: true },
     { key: "climbs", label: "Climbs", text: (r) => (r.climbs ? String(r.climbs) : ""), num: true },
     { key: "regens", label: "DPF regen", text: (r) => (r.regens ? "yes" : ""), num: true },
@@ -108,6 +120,7 @@ const RideLogbook = (() => {
       const list = this.shown();
       this.renderTotals(list);
       this.renderTrends(list);
+      RideEco.renderTrips(this.el.querySelector("#lb-eco"), list, this.handlers.onOpen);
       this.renderHills(list);
       this.renderTable(list);
       this.updateCompare();
@@ -176,6 +189,7 @@ const RideLogbook = (() => {
         this.charts.push(u);
       };
       make("Consumption", "L/100 km", "l100");
+      make("Speed changes", "lower = smoother", "changes");
       make("Average speed", "km/h", "avgKmh");
       if (!this.charts.length) box.hidden = true;
     }
