@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,12 +44,14 @@ import io.github.beaverdamdemo.dieselobd.data.Ride
 import io.github.beaverdamdemo.dieselobd.data.RideReview
 import io.github.beaverdamdemo.dieselobd.data.RpmLoadGrid
 import io.github.beaverdamdemo.dieselobd.data.Sample
+import io.github.beaverdamdemo.dieselobd.drive.DriveSync
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.obd.SAMPLE_VALUE_KEYS
 import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
 import io.github.beaverdamdemo.dieselobd.obd.ValueGroup
 import io.github.beaverdamdemo.dieselobd.obd.ValueOrder
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,6 +86,10 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var routeKey by remember { mutableStateOf(Pids.RPM.key) }
     var saving by remember { mutableStateOf(false) }
+    /** "Analyse on the web" without Drive: open the website once the CSV is saved. */
+    var webAfterSave by rememberSaveable { mutableStateOf(false) }
+    val driveOn by DriveSync.enabled.collectAsStateWithLifecycle()
+    val driveStatus by DriveSync.status.collectAsStateWithLifecycle()
     var infoKey by remember { mutableStateOf<String?>(null) }
     var climbs by remember { mutableStateOf<List<StoredClimb>>(emptyList()) }
     var hillNames by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
@@ -92,6 +99,8 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
     val saveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
+        val openWeb = webAfterSave
+        webAfterSave = false
         val s = samples ?: return@rememberLauncherForActivityResult
         val r = ride ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult // user cancelled
@@ -103,9 +112,14 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             saving = false
             Toast.makeText(
                 context,
-                if (error == null) "Saved" else "Save failed: ${error.message}",
+                when {
+                    error != null -> "Save failed: ${error.message}"
+                    openWeb -> "Saved. On the website tap \"Choose files\" and pick it."
+                    else -> "Saved"
+                },
                 Toast.LENGTH_LONG,
             ).show()
+            if (openWeb && error == null) openRideViewer(context)
         }
     }
 
@@ -173,10 +187,38 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
                 }
             }, enabled = s.isNotEmpty()) { Text("Share CSV") }
             OutlinedButton(
-                onClick = { saveLauncher.launch(CsvExporter.fileName(r)) },
+                onClick = { webAfterSave = false; saveLauncher.launch(CsvExporter.fileName(r)) },
                 enabled = s.isNotEmpty() && !saving,
             ) { Text(if (saving) "Saving…" else "Save to…") }
             OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete", color = AppColors.Bad) }
+        }
+        // The website can't receive a ride from the app, so it comes from Drive or from a saved file.
+        val viaDrive = driveOn && !driveStatus.needsSignIn && r.endMs != null
+        Column {
+            OutlinedButton(
+                onClick = {
+                    if (viaDrive) {
+                        val ready = DriveSync.isUploaded(r)
+                        if (!ready) DriveSync.requestSync()
+                        Toast.makeText(
+                            context,
+                            if (ready) "Tap \"Open from Google Drive\" and pick this ride."
+                            else "This ride is still uploading. It will be under \"Open from Google Drive\" once that is done.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        openRideViewer(context)
+                    } else {
+                        webAfterSave = true
+                        saveLauncher.launch(CsvExporter.fileName(r))
+                    }
+                },
+                enabled = s.isNotEmpty() && !saving,
+            ) { Text("Analyse on the web") }
+            Text(
+                if (viaDrive) "Opens the website, where this ride is under \"Open from Google Drive\"."
+                else "Saves the CSV, then opens the website, where you choose that file.",
+                fontSize = 12.sp, color = AppColors.Dim,
+            )
         }
 
         // Route preview, coloured by the selected value.

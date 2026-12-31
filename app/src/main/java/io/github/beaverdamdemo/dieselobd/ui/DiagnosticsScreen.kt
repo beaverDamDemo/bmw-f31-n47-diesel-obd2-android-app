@@ -156,9 +156,6 @@ fun DiagnosticsScreen() {
             modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp)
                 .panel(10.dp).padding(8.dp),
         )
-
-        // Temporary: checks the Google Drive plan for syncing rides to the website.
-        DriveTestSection()
     }
 
     if (confirmClear) {

@@ -1,15 +1,12 @@
 package io.github.beaverdamdemo.dieselobd.ui
 
 import android.app.Activity
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,9 +31,6 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-/** Website that opens rides straight from Google Drive. */
-const val RIDE_VIEWER_URL = "https://beaverdamdemo.github.io/bmw-f31-n47-diesel-obd2-android-app/"
 
 /**
  * App tab: "Back up rides to Google Drive". Turning it on asks Google for access (account
@@ -83,7 +77,7 @@ fun DriveSyncSection() {
             Text("Back up rides to Google Drive", fontWeight = FontWeight.Bold)
             Text(
                 "Every finished ride is uploaded as a CSV to the \"${DriveSync.FOLDER_NAME}\" folder in your own " +
-                    "Google Drive. Open them on the ride viewer website with \"Open from Google Drive\". " +
+                    "Google Drive. Open them on the ride analysis website (below) with \"Open from Google Drive\". " +
                     "The app can only see files it created there, nothing else in your Drive.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -111,11 +105,6 @@ fun DriveSyncSection() {
             Text("Google needs you to confirm Drive access again.", fontSize = 13.sp, color = AppColors.Warn)
             Button(onClick = { signIn() }) { Text("Sign in to Google Drive") }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { DriveSync.requestSync() }, enabled = !st.busy) { Text("Sync now") }
-            OutlinedButton(onClick = {
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RIDE_VIEWER_URL))) }
-            }) { Text("Open ride viewer") }
-        }
+        OutlinedButton(onClick = { DriveSync.requestSync() }, enabled = !st.busy) { Text("Sync now") }
     }
 }

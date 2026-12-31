@@ -82,6 +82,9 @@ object DriveSync {
     private fun uploadedKeys(): Set<String> = prefs().getStringSet(PREF_UPLOADED, emptySet()).orEmpty()
     private fun key(r: Ride) = "${r.id}-${r.startMs}"
 
+    /** True if this ride is in Drive already, so the website can open it from there. */
+    fun isUploaded(ride: Ride): Boolean = key(ride) in uploadedKeys()
+
     /** Turns backup on (after the UI got Google's permission) or off. */
     fun setEnabled(on: Boolean) {
         prefs().edit().putBoolean(PREF_ENABLED, on).apply()

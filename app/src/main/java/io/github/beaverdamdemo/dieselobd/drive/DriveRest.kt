@@ -95,37 +95,6 @@ object DriveRest {
         JSONObject(read(put)).getString("id")
     }
 
-    // ---- Used by the developer cross-client test on the Diagnostics tab (DriveTestUi.kt). ----
-
-    data class DriveFile(val id: String, val name: String, val createdTime: String)
-
-    /** Creates a small text file in the root of the user's Drive; returns its id. */
-    suspend fun createTextFile(token: String, name: String, text: String): String = withContext(Dispatchers.IO) {
-        val boundary = "dieselscope-${System.nanoTime()}"
-        val meta = JSONObject().put("name", name).put("mimeType", "text/plain").toString()
-        val body = buildString {
-            append("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n")
-            append("--$boundary\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n$text\r\n")
-            append("--$boundary--\r\n")
-        }.toByteArray(Charsets.UTF_8)
-        val conn = open("$UPLOAD?uploadType=multipart&fields=id", token)
-        conn.requestMethod = "POST"
-        conn.doOutput = true
-        conn.setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
-        conn.outputStream.use { it.write(body) }
-        JSONObject(read(conn)).getString("id")
-    }
-
-    /** Files visible to this app (newest first). */
-    suspend fun listFiles(token: String): List<DriveFile> = withContext(Dispatchers.IO) {
-        val json = get("$API?q=${enc("trashed = false")}&fields=${enc("files(id,name,createdTime)")}&orderBy=createdTime%20desc&pageSize=50", token)
-        val files = JSONObject(json).optJSONArray("files")
-        List(files?.length() ?: 0) { i ->
-            val f = files!!.getJSONObject(i)
-            DriveFile(f.getString("id"), f.optString("name"), f.optString("createdTime"))
-        }
-    }
-
     private fun get(url: String, token: String): String = read(open(url, token))
 
     private fun firstId(json: String): String? =

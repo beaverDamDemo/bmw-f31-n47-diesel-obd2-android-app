@@ -179,6 +179,9 @@ fun AppScreen() {
         DriveSyncSection()
         HorizontalDivider()
 
+        WebsiteSection()
+        HorizontalDivider()
+
         Text("Installed version: v${Updater.currentVersion}")
         Text(
             if (Updater.isConfigured) "Updates from: github.com/${Updater.repo}" else "Updates: not configured",
