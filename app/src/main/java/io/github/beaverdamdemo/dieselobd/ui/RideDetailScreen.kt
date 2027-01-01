@@ -83,6 +83,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
     var samples by remember { mutableStateOf<List<Sample>?>(null) }
     var review by remember { mutableStateOf<RideReview?>(null) }
     var rpmLoad by remember { mutableStateOf<RpmLoadGrid?>(null) }
+    var picture by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var routeKey by remember { mutableStateOf(Pids.RPM.key) }
     var saving by remember { mutableStateOf(false) }
@@ -192,6 +193,7 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             ) { Text(if (saving) "Saving…" else "Save to…") }
             OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete", color = AppColors.Bad) }
         }
+        Button(onClick = { picture = true }, enabled = s.isNotEmpty() && r.endMs != null) { Text("Share a ride picture") }
         // The website can't receive a ride from the app, so it comes from Drive or from a saved file.
         val viaDrive = driveOn && !driveStatus.needsSignIn && r.endMs != null
         Column {
@@ -263,6 +265,8 @@ fun RideDetailScreen(rideId: Long, onBack: () -> Unit) {
             LineChart(doc?.name ?: key, doc?.unit.orEmpty(), values, AppColors.group(group), decimalsFor(key), onInfo = { infoKey = key }, highlights = climbRanges)
         }
     }
+
+    if (picture) RidePictureDialog(r, s, car, climbs.sumOf { it.stats.gainM }) { picture = false }
 
     infoKey?.let { ValueInfoDialog(it) { infoKey = null } }
 

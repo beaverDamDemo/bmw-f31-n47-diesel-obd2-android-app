@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -69,6 +70,15 @@ fun RideSavedDialog(onOpenRide: (Long) -> Unit) {
                     "%s  •  %.1f km  •  %d gear changes".format(formatDuration(ride.durationMs), ride.distanceKm, ride.gearShifts),
                     fontWeight = FontWeight.Bold,
                 )
+                for (b in ride.badges) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BadgeIcon(b, earned = true)
+                        Column {
+                            Text("New badge", fontSize = 12.sp, color = AppColors.Amber)
+                            Text(b.title, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
                 ride.review?.let { DriveReviewPanel(it) }
                 Text(
                     "The ride and this review are stored on the phone (Rides tab). Save a CSV copy somewhere else too?",

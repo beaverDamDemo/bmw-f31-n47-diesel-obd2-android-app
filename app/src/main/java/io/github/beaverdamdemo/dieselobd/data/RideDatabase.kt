@@ -73,6 +73,14 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
 
     /** v9: climbs found in rides, grouped by hill. rides.climbs_v = detector version that last ran. */
     private fun createClimbTables(db: SQLiteDatabase) {
+        // ride_id of a badge is only for information: a badge outlives its ride.
+        db.execSQL("CREATE TABLE IF NOT EXISTS badges (id TEXT PRIMARY KEY, earned_ms INTEGER NOT NULL, ride_id INTEGER NOT NULL)")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS ride_facts (
+                ride_id INTEGER PRIMARY KEY, version INTEGER NOT NULL, score INTEGER, start_coolant REAL,
+                cold_hard_s REAL NOT NULL, start_ambient REAL, max_ambient REAL, max_alt REAL
+            )"""
+        )
         db.execSQL("CREATE TABLE IF NOT EXISTS hills (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)")
         db.execSQL(
             """CREATE TABLE IF NOT EXISTS climbs (
@@ -421,6 +429,46 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
     }
 
+    // ------------------------------------------------------------------ badges and gears
+
+    fun rideFacts(version: Int): Map<Long, RideFacts> = readableDatabase.rawQuery(
+        "SELECT ride_id, score, start_coolant, cold_hard_s, start_ambient, max_ambient, max_alt FROM ride_facts WHERE version = ?",
+        arrayOf(version.toString()),
+    ).use { c ->
+        buildMap {
+            while (c.moveToNext()) put(
+                c.getLong(0),
+                RideFacts(c.getLong(0), if (c.isNull(1)) null else c.getInt(1), c.doubleOrNull(2), c.getDouble(3), c.doubleOrNull(4), c.doubleOrNull(5), c.doubleOrNull(6)),
+            )
+        }
+    }
+
+    fun saveRideFacts(f: RideFacts, version: Int) {
+        writableDatabase.insertWithOnConflict("ride_facts", null, ContentValues().apply {
+            put("ride_id", f.rideId); put("version", version); put("score", f.score); put("start_coolant", f.startCoolantC)
+            put("cold_hard_s", f.coldHardS); put("start_ambient", f.startAmbientC); put("max_ambient", f.maxAmbientC); put("max_alt", f.maxAltM)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun earnedBadges(): Map<Badge, EarnedBadge> = readableDatabase.rawQuery("SELECT id, earned_ms, ride_id FROM badges", null).use { c ->
+        buildMap {
+            while (c.moveToNext()) Badge.byName(c.getString(0))?.let { put(it, EarnedBadge(it, c.getLong(2), c.getLong(1))) }
+        }
+    }
+
+    fun saveBadges(list: Collection<EarnedBadge>) {
+        for (e in list) writableDatabase.insertWithOnConflict("badges", null, ContentValues().apply {
+            put("id", e.badge.name); put("earned_ms", e.atMs); put("ride_id", e.rideId)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    /** The car's gears, learned from its newest 20 rides (see [GearTable]). */
+    fun gearTable(carId: Long): GearTable? = readableDatabase.rawQuery(
+        """SELECT v_rpm, v_speed FROM samples WHERE v_rpm IS NOT NULL AND v_speed IS NOT NULL
+           AND ride_id IN (SELECT id FROM rides WHERE car_id = ? ORDER BY start_ms DESC LIMIT 20) ORDER BY ride_id, t_ms""",
+        arrayOf(carId.toString()),
+    ).use { c -> GearTable.learn(generateSequence { if (c.moveToNext()) c.getDouble(0) to c.getDouble(1) else null }) }
+
     // ------------------------------------------------------------------ climbs
 
     /** Rides whose climbs were not yet found with detector [version] (finished rides only). */
@@ -511,6 +559,7 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
     fun deleteRide(id: Long) {
         writableDatabase.delete("climbs", "ride_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("eff_cells", "ride_id = ?", arrayOf(id.toString()))
+        writableDatabase.delete("ride_facts", "ride_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("samples", "ride_id = ?", arrayOf(id.toString()))
         writableDatabase.delete("rides", "id = ?", arrayOf(id.toString()))
     }
@@ -549,6 +598,6 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
 
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 12 // 12: car name, red line, signature; 11: cars, rides.car_id; 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
+        const val VERSION = 13 // 13: badges, ride_facts; 12: car name, red line, signature; 11: cars, rides.car_id; 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
     }
 }

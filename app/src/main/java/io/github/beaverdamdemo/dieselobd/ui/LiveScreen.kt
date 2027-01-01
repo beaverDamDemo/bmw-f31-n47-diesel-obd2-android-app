@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,13 +76,17 @@ import io.github.beaverdamdemo.dieselobd.WarmupStatus
 import io.github.beaverdamdemo.dieselobd.obd.BluetoothClassicTransport
 import io.github.beaverdamdemo.dieselobd.obd.DemoTransport
 import io.github.beaverdamdemo.dieselobd.obd.EngineType
+import io.github.beaverdamdemo.dieselobd.data.GearTable
+import io.github.beaverdamdemo.dieselobd.data.Sun
 import io.github.beaverdamdemo.dieselobd.obd.DerivedKeys
 import io.github.beaverdamdemo.dieselobd.obd.Pids
 import io.github.beaverdamdemo.dieselobd.obd.ValueDocs
 import io.github.beaverdamdemo.dieselobd.obd.ValueOrder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** One tile on the live screen. */
@@ -315,6 +320,13 @@ fun LiveScreen() {
     val dpf by ObdManager.dpfRegen.collectAsStateWithLifecycle()
     val rpmLoad by ObdManager.rpmLoad.collectAsStateWithLifecycle()
     val rpmStyle by ObdManager.rpmStyle.collectAsStateWithLifecycle()
+    val gaugeOptions by ObdManager.gaugeOptions.collectAsStateWithLifecycle()
+    val boostPeak by ObdManager.boostPeak.collectAsStateWithLifecycle()
+    val ridesVersion by ObdManager.ridesVersion.collectAsStateWithLifecycle()
+    // The gears are learned from the car's stored rides, again after every ride.
+    val gears by produceState<GearTable?>(null, conn.carId, ridesVersion) {
+        value = conn.carId?.let { id -> withContext(Dispatchers.IO) { runCatching { ObdManager.db.gearTable(id) }.getOrNull() } }
+    }
     var view by rememberSaveable { mutableStateOf(LiveView.TILES) }
     var showPicker by remember { mutableStateOf(false) }
     var infoKey by remember { mutableStateOf<String?>(null) }
@@ -361,6 +373,21 @@ fun LiveScreen() {
         if (conn.state == ConnState.CONNECTED || conn.reconnecting) DpfBanner(dpf, now)
 
         fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= 3_000 }?.value
+        // Temperatures are read every few seconds only.
+        fun slow(key: String) = live[key]?.takeIf { now - it.timeMs <= 60_000 }?.value
+        fun gaugeExtras() = GaugeExtras(
+            texts = buildMap {
+                val speed = fresh(Pids.SPEED.key)
+                speed?.let { put(GaugeExtra.SPEED, "%.0f".format(it)) }
+                gears?.gear(fresh(Pids.RPM.key), speed)?.let { put(GaugeExtra.GEAR, "$it") }
+                slow(Pids.AMBIENT.key)?.let { put(GaugeExtra.OUTSIDE, "%.0f".format(it)) }
+                slow(Pids.COOLANT.key)?.let { put(GaugeExtra.COOLANT, "%.0f".format(it)) }
+                rec?.let { val min = (now - it.startMs).coerceAtLeast(0) / 60_000; put(GaugeExtra.TRIP, "%d:%02d".format(min / 60, min % 60)) }
+            },
+            coolantC = slow(Pids.COOLANT.key),
+            boostBar = fresh(DerivedKeys.BOOST), boostPeakBar = boostPeak,
+            darkness = Sun.darkness(now, gps.lat, gps.lon, java.time.LocalTime.now().hour),
+        )
         @Composable
         fun rpmLoadMap(modifier: Modifier) = RpmLoadMap(
             rpmLoad, "RPM × load since connecting – dot = now", modifier,
@@ -398,6 +425,7 @@ fun LiveScreen() {
         when {
             view == LiveView.RPM -> RpmGauge(
                 fresh(Pids.RPM.key), engine, car?.redline, RpmStyle.byName(rpmStyle), { ObdManager.setRpmStyle(it.name) },
+                gaugeExtras(), gaugeOptions, { ObdManager.setGaugeOptions(it) },
                 Modifier.weight(1f).fillMaxWidth(),
             )
             sideMap -> Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

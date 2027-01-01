@@ -2,6 +2,8 @@ package io.github.beaverdamdemo.dieselobd.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,10 +48,10 @@ fun formatDuration(ms: Long): String {
 private val dateFmt = SimpleDateFormat("EEE d.M.yyyy  HH:mm", Locale.getDefault())
 
 /** The parts of the Rides tab. */
-enum class RidesSection(val label: String) { RIDES("Rides"), CLIMBS("Climbs"), EFFICIENCY("Efficiency") }
+enum class RidesSection(val label: String) { RIDES("Rides"), CLIMBS("Climbs"), EFFICIENCY("Efficiency"), BADGES("Badges") }
 
 /**
- * Rides tab: the list of rides, the climb log (or one hill's comparison) or the efficiency map.
+ * Rides tab: the list of rides, the climb log (or one hill's comparison), the efficiency map or the badges.
  * The state lives in the caller so Back from a ride opened here returns to the same place.
  */
 @Composable
@@ -69,7 +71,7 @@ fun RidesScreen(
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager.currentPage) { onSection(RidesSection.entries[pager.currentPage]) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (s in RidesSection.entries) {
                 FilterChip(
                     selected = pager.currentPage == s.ordinal,
@@ -83,6 +85,7 @@ fun RidesScreen(
                 RidesSection.RIDES -> RideList(onOpen)
                 RidesSection.CLIMBS -> ClimbsList(onOpenRide = onOpen, onOpenHill = { onOpenHill(it) })
                 RidesSection.EFFICIENCY -> EfficiencyScreen()
+                RidesSection.BADGES -> BadgesScreen(onOpenRide = onOpen)
             }
         }
     }

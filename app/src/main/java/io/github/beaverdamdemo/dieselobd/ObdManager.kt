@@ -22,6 +22,8 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.beaverdamdemo.dieselobd.data.Car
+import io.github.beaverdamdemo.dieselobd.data.Badge
+import io.github.beaverdamdemo.dieselobd.data.BadgeLog
 import io.github.beaverdamdemo.dieselobd.data.ClimbLog
 import io.github.beaverdamdemo.dieselobd.data.CarIdentity
 import io.github.beaverdamdemo.dieselobd.data.CarLog
@@ -138,7 +140,12 @@ data class FinishedRide(
     val samples: Int,
     val gearShifts: Int,
     val review: RideReview? = null,
+    /** Badges earned with this ride. */
+    val badges: List<Badge> = emptyList(),
 )
+
+/** What the rev counter shows besides the revs (saved). [extra] is a `GaugeExtra` name. */
+data class GaugeOptions(val extra: String? = null, val boost: Boolean = true, val nightDim: Boolean = true)
 
 data class GpsStatus(
     val enabled: Boolean = false,
@@ -164,6 +171,9 @@ object ObdManager {
     private const val PREF_AUTO_CONNECT = "auto_connect"
     private const val PREF_AUTO_STOP_MIN = "auto_stop_min"
     private const val PREF_RPM_STYLE = "rpm_style"
+    private const val PREF_GAUGE_EXTRA = "gauge_extra"
+    private const val PREF_GAUGE_BOOST = "gauge_boost"
+    private const val PREF_GAUGE_NIGHT = "gauge_night"
 
     /** Recording starts after this speed is held for [AUTO_START_HOLD_MS]. */
     private const val AUTO_START_KMH = 5.0
@@ -314,6 +324,9 @@ object ObdManager {
         _autoConnect.value = prefs().getBoolean(PREF_AUTO_CONNECT, true)
         _autoStopMinutes.value = prefs().getInt(PREF_AUTO_STOP_MIN, 3)
         _rpmStyle.value = prefs().getString(PREF_RPM_STYLE, null)
+        _gaugeOptions.value = prefs().let {
+            GaugeOptions(it.getString(PREF_GAUGE_EXTRA, null), it.getBoolean(PREF_GAUGE_BOOST, true), it.getBoolean(PREF_GAUGE_NIGHT, true))
+        }
         scope.launch(Dispatchers.Main) {
             while (true) {
                 delay(1000)
@@ -380,6 +393,24 @@ object ObdManager {
         prefs().edit().putString(PREF_RPM_STYLE, name).apply()
         _rpmStyle.value = name
     }
+
+    private val _gaugeOptions = MutableStateFlow(GaugeOptions())
+    val gaugeOptions: StateFlow<GaugeOptions> = _gaugeOptions.asStateFlow()
+
+    fun setGaugeOptions(o: GaugeOptions) {
+        prefs().edit().putString(PREF_GAUGE_EXTRA, o.extra).putBoolean(PREF_GAUGE_BOOST, o.boost).putBoolean(PREF_GAUGE_NIGHT, o.nightDim).apply()
+        _gaugeOptions.value = o
+    }
+
+    private val _boostPeak = MutableStateFlow<Double?>(null)
+    /** Highest boost since connecting, bar. */
+    val boostPeak: StateFlow<Double?> = _boostPeak.asStateFlow()
+
+    private val _connects = MutableStateFlow(0)
+    /** Counts up with every new connection (not when a dropped link comes back): the needle then sweeps once. */
+    val connects: StateFlow<Int> = _connects.asStateFlow()
+    /** The last [connects] the needle has swept for. Main thread only. */
+    var sweptConnect = 0
 
     fun setAutoStopMinutes(min: Int) {
         prefs().edit().putInt(PREF_AUTO_STOP_MIN, min).apply()
@@ -503,6 +534,7 @@ object ObdManager {
         dpfDetector.reset()
         _dpfRegen.value = DpfRegenStatus()
         _rpmLoad.value = RpmLoadGrid()
+        _boostPeak.value = null
         lastRpmLoadMs = 0L
         _connection.value = ConnectionStatus(ConnState.CONNECTING, transport.name, "Opening connection…")
         DebugLog.event("Connect to ${transport.name} (${if (userInitiated) "user" else "auto"})")
@@ -555,6 +587,7 @@ object ObdManager {
                             "${e.engineType.label} engine, VIN ${e.vin ?: "not reported"} / " +
                             "${_pidInfo.value.count { it.value.state == PidState.WORKING }} working PIDs"
                     )
+                    if (!everConnected) _connects.update { it + 1 }
                     everConnected = true
                     reconnects = 0
                     pollLoop(e)
@@ -867,6 +900,7 @@ object ObdManager {
                     val derived = HashMap<String, LiveValue>()
                     merged[Pids.MAP.key]?.takeIf { Pids.MAP.key in updates }?.let {
                         derived[DerivedKeys.BOOST] = LiveValue(it.value - baro, it.timeMs)
+                        _boostPeak.update { p -> maxOf(p ?: (it.value - baro), it.value - baro) }
                     }
                     merged[Pids.BOOST_CMD.key]?.takeIf { Pids.BOOST_CMD.key in updates && !it.value.isNaN() }?.let {
                         derived[DerivedKeys.BOOST_TARGET] = LiveValue(it.value - baro, it.timeMs)
@@ -1154,7 +1188,8 @@ object ObdManager {
                         .onFailure { DebugLog.event("Turbo check failed: ${it.message}") }
                     if (count > 0) {
                         val review = runCatching { RideReview.from(db.samples(rideId)) }.getOrNull()
-                        val done = FinishedRide(rideId, endMs - start, distanceKm, count, shifts, review)
+                        val badges = badgesOf(rideId)
+                        val done = FinishedRide(rideId, endMs - start, distanceKm, count, shifts, review, badges)
                         _finishedRide.value = done
                         if (!appVisible) RideNotifier.rideSaved(app, done)
                     }
@@ -1176,6 +1211,11 @@ object ObdManager {
         recordJob?.cancel()
     }
 
+    /** Updates the badges and returns those earned with [rideId]. */
+    private fun badgesOf(rideId: Long): List<Badge> = runCatching {
+        BadgeLog.update(db, _recording.value?.rideId).earned.values.filter { it.rideId == rideId }.map { it.badge }
+    }.onFailure { DebugLog.event("Badges failed: ${it.message}") }.getOrDefault(emptyList())
+
     /** The "ride saved" prompt was answered. */
     fun clearFinishedRide() {
         _finishedRide.value = null
@@ -1187,7 +1227,7 @@ object ObdManager {
             val r = db.ride(rideId) ?: return@launch
             val samples = db.samples(rideId)
             val review = RideReview.from(samples)
-            _finishedRide.value = FinishedRide(r.id, r.durationMs, r.distanceKm, r.sampleCount, review?.gearShifts ?: 0, review)
+            _finishedRide.value = FinishedRide(r.id, r.durationMs, r.distanceKm, r.sampleCount, review?.gearShifts ?: 0, review, badgesOf(rideId))
         }
     }
 
