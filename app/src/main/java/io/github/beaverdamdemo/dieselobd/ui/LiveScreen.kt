@@ -238,7 +238,7 @@ private fun more(engine: EngineType): List<TileSpec> {
     val hidden = setOf(Pids.MAP.key, Pids.BOOST_CMD.key)
     return Pids.ALL.filter { it.key !in inPriority && it.key !in hidden }.map { tile(it) } +
         listOf(
-            TileSpec(DerivedKeys.RPM_PER_KMH, "RPM / km/h", "", 1),
+            TileSpec(DerivedKeys.KMH_PER_1000, "Per 1000 rpm", "km/h", 1),
             TileSpec(DerivedKeys.AFR, "AFR", ":1", 1, AFR_COLOR),
         ).filter { it.key !in inPriority }
 }
@@ -255,7 +255,7 @@ private fun isAvailable(key: String, info: Map<String, PidInfo>, engine: EngineT
     if (key == DerivedKeys.FUEL_L100) return petrolCalc || (works(Pids.FUEL_RATE.key) && works(Pids.SPEED.key))
     if (key == DerivedKeys.BOOST) return info[Pids.MAP.key]?.state == PidState.WORKING
     if (key == DerivedKeys.BOOST_TARGET) return info[Pids.BOOST_CMD.key]?.state == PidState.WORKING
-    if (key == DerivedKeys.RPM_PER_KMH) return info[Pids.RPM.key]?.state == PidState.WORKING && info[Pids.SPEED.key]?.state == PidState.WORKING
+    if (key == DerivedKeys.KMH_PER_1000) return info[Pids.RPM.key]?.state == PidState.WORKING && info[Pids.SPEED.key]?.state == PidState.WORKING
     return info[key]?.state == PidState.WORKING
 }
 
@@ -375,15 +375,17 @@ fun LiveScreen() {
         fun fresh(key: String) = live[key]?.takeIf { now - it.timeMs <= 3_000 }?.value
         // Temperatures are read every few seconds only.
         fun slow(key: String) = live[key]?.takeIf { now - it.timeMs <= 60_000 }?.value
+        val gearNow = gears?.gear(fresh(Pids.RPM.key), fresh(Pids.SPEED.key))
         fun gaugeExtras() = GaugeExtras(
             texts = buildMap {
                 val speed = fresh(Pids.SPEED.key)
                 speed?.let { put(GaugeExtra.SPEED, "%.0f".format(it)) }
-                gears?.gear(fresh(Pids.RPM.key), speed)?.let { put(GaugeExtra.GEAR, "$it") }
+                gearNow?.let { put(GaugeExtra.GEAR, "$it") }
                 slow(Pids.AMBIENT.key)?.let { put(GaugeExtra.OUTSIDE, "%.0f".format(it)) }
                 slow(Pids.COOLANT.key)?.let { put(GaugeExtra.COOLANT, "%.0f".format(it)) }
                 rec?.let { val min = (now - it.startMs).coerceAtLeast(0) / 60_000; put(GaugeExtra.TRIP, "%d:%02d".format(min / 60, min % 60)) }
             },
+            gear = gearNow, gearsKnown = gears != null,
             coolantC = slow(Pids.COOLANT.key),
             boostBar = fresh(DerivedKeys.BOOST), boostPeakBar = boostPeak,
             darkness = Sun.darkness(now, gps.lat, gps.lon, java.time.LocalTime.now().hour),

@@ -55,6 +55,9 @@ enum class GaugeExtra(val label: String, val unit: String) {
 data class GaugeExtras(
     /** Text of each [GaugeExtra]; missing = no value. */
     val texts: Map<GaugeExtra, String> = emptyMap(),
+    /** Gear driven in (estimated); null = between gears. Only shown once [gearsKnown]: the car's gears are learned. */
+    val gear: Int? = null,
+    val gearsKnown: Boolean = false,
     val coolantC: Double? = null,
     val boostBar: Double? = null,
     val boostPeakBar: Double? = null,

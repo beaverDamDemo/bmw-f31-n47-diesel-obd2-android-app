@@ -102,7 +102,7 @@ class OlderCarTest {
     }
 
     @Test fun ownRedline() {
-        assertEquals(RpmZones(6000, 6500), RpmZones.of(petrol, 6500))
+        assertEquals(RpmZones(5000, 6500), RpmZones.of(petrol, 6500))
         assertEquals(RpmZones(3500, 4500), RpmZones.of(EngineType.DIESEL, 4500))
         for (style in RpmStyle.entries) for (engine in EngineType.entries) for (red in RpmZones.REDLINE_RANGE step 100) {
             val max = style.scale(engine, red).max
@@ -110,7 +110,7 @@ class OlderCarTest {
         }
         assertEquals(7000, RpmStyle.GOLD.scale(petrol, 6500).max)
         // A lower red line doesn't shorten the scale.
-        assertEquals(6000, RpmStyle.GOLD.scale(petrol, 5000).max)
+        assertEquals(7000, RpmStyle.GOLD.scale(petrol, 5000).max)
     }
 
     @Test fun olderDemoCar() = runBlocking {

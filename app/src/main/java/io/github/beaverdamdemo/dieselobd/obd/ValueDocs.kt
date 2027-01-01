@@ -99,14 +99,14 @@ object ValueDocs {
             "Battery voltage measured by the ELM327 adapter on the OBD socket. About 12–12.8 V with the engine off, 13.5–14.8 V when the alternator charges.",
             "ELM327 adapter command ATRV (not from the car's computers)",
         ),
-        DerivedKeys.RPM_PER_KMH to ValueDoc(
-            DerivedKeys.RPM_PER_KMH, "RPM per km/h", "rpm/(km/h)",
-            "Engine rpm divided by speed. In a given gear this is a fixed number (higher = lower gear); so on a chart every gear is a flat step and a gear change is a jump between steps. Empty below 10 km/h and while the clutch is pressed it shows nonsense values.",
+        DerivedKeys.KMH_PER_1000 to ValueDoc(
+            DerivedKeys.KMH_PER_1000, "Speed per 1000 rpm", "km/h",
+            "How fast the car goes at 1000 rpm in the gear it is in. In a given gear this is a fixed number (higher = higher gear); so on a chart every gear is a flat step and a gear change is a jump between steps. Empty below 10 km/h and while the clutch is pressed it shows nonsense values.",
             "Calculated by this app from PIDs 0x0C (RPM) and 0x0D (Speed)",
         ),
         DerivedKeys.GEAR_SHIFT to ValueDoc(
             DerivedKeys.GEAR_SHIFT, "Gear shift", "",
-            "Flag for a gear change in progress: 1 = shifting up, -1 = shifting down, 0 = no shift. Detected when RPM per km/h leaves one steady gear level and settles at a clearly different one (works for manual and automatic). Not detected below 10 km/h; a quick shift may flag only one row.",
+            "Flag for a gear change in progress: 1 = shifting up, -1 = shifting down, 0 = no shift. Detected when the speed per 1000 rpm leaves one steady gear level and settles at a clearly different one (works for manual and automatic). Not detected below 10 km/h; a quick shift may flag only one row.",
             "Calculated by this app from RPM and Speed (no gear PID in standard OBD2)",
         ),
         DerivedKeys.AFR to ValueDoc(

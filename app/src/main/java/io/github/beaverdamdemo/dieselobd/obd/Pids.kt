@@ -197,8 +197,8 @@ object DerivedKeys {
     const val BOOST_TARGET = "boost_target"
     /** Battery voltage measured by the ELM327 adapter (ATRV). */
     const val VOLTAGE = "voltage"
-    /** Engine rpm divided by vehicle speed: constant within a gear, so each gear is a flat step. */
-    const val RPM_PER_KMH = "rpm_per_kmh"
+    /** Speed at 1000 rpm in the current gear: constant within a gear, so each gear is a flat step (higher = higher gear). */
+    const val KMH_PER_1000 = "kmh_per_1000"
     /** Gear change in progress: 1 = upshift, -1 = downshift, 0 = none. See [GearShiftDetector]. */
     const val GEAR_SHIFT = "gear_shift"
     /** Petrol: measured air-fuel ratio = measured lambda × [FuelCalc.STOICH_AFR]. */
@@ -238,7 +238,7 @@ enum class ValueGroup(val label: String) {
 object ValueOrder {
     val GROUPS: List<Pair<ValueGroup, List<String>>> = listOf(
         ValueGroup.ENGINE to listOf(
-            "rpm", "speed", "gear_shift", "rpm_per_kmh", "pedal", "load", "torque_act", "torque_demand", "abs_load", "pedal_e",
+            "rpm", "speed", "gear_shift", "kmh_per_1000", "pedal", "load", "torque_act", "torque_demand", "abs_load", "pedal_e",
         ),
         ValueGroup.AIR to listOf(
             "boost", "boost_target", "boost_cmd", "boost_act", "map", "map_hires", "baro", "maf",

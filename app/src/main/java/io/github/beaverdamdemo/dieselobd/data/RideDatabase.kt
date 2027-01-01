@@ -285,6 +285,10 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
             if ("v_$key" !in existing) db.execSQL("ALTER TABLE samples ADD COLUMN v_$key REAL")
         }
         createClimbTables(db)
+        if (oldVersion < 14 && "v_rpm_per_kmh" in existing) {
+            // v14: km/h per 1000 rpm instead of rpm per km/h. The old column stays, unused.
+            db.execSQL("UPDATE samples SET v_kmh_per_1000 = 1000.0 / v_rpm_per_kmh WHERE v_rpm_per_kmh > 0")
+        }
         if (oldVersion < 7) {
             // v7: pedal stored as % of pedal travel (0 = released, 100 = floored) instead of the
             // raw sensor value (~14.5 released, ~80 floored). Same formula as Pids.pedalTravel.
@@ -598,6 +602,6 @@ class RideDatabase(context: Context) : SQLiteOpenHelper(context, "rides.db", nul
         }
 
         /** Bump when [SAMPLE_VALUE_KEYS] gets new entries; onUpgrade adds the columns. */
-        const val VERSION = 13 // 13: badges, ride_facts; 12: car name, red line, signature; 11: cars, rides.car_id; 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
+        const val VERSION = 14 // 14: kmh_per_1000 replaces rpm_per_kmh; 13: badges, ride_facts; 12: car name, red line, signature; 11: cars, rides.car_id; 10: efficiency map sums; 9: climbs + hills tables, phone barometer altitude; 2: extended PID catalog, 3: pressures in bar, 4: rail/turbo PIDs, 5: boost_target, 6: gear shift, 7: pedal 0–100 %, 8: petrol values (lambda, fuel trims, fuel use)
     }
 }

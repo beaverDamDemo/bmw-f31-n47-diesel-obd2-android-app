@@ -14,8 +14,25 @@ const RideStats = (() => {
     return 2 * R * Math.asin(Math.sqrt(a));
   }
 
+  /** Rides from before app v0.21.1 have rpm per km/h; shown as km/h per 1000 rpm like newer ones. */
+  function speedPer1000(ride) {
+    const OLD = "rpm_per_kmh", NEW = "kmh_per_1000";
+    const src = ride.cols[OLD];
+    if (!src || ride.cols[NEW]) return;
+    ride.cols[NEW] = src.map((v) => (v > 0 ? 1000 / v : null));
+    delete ride.cols[OLD];
+    ride.columns = ride.columns.map((c) => (c === OLD ? NEW : c));
+    delete ride.docs[OLD];
+    ride.docs[NEW] = {
+      key: NEW, name: "Speed per 1000 rpm", unit: "km/h",
+      description: "How fast the car goes at 1000 rpm in the gear it is in. A fixed number in each gear (higher = higher gear).",
+      source: "Calculated from RPM and speed",
+    };
+  }
+
   /** Adds ride.gps (indices with a usable fix), ride.distM (cumulative metres) and ride.valueKeys. */
   function prepare(ride) {
+    speedPer1000(ride);
     const { n, t, cols } = ride;
     const lat = cols.lat || [], lon = cols.lon || [], acc = cols.gps_acc_m || [];
     const gps = [];

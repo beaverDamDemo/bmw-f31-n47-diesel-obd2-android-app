@@ -6,38 +6,46 @@ import io.github.beaverdamdemo.dieselobd.obd.EngineType
  * Looks of the full-screen rev counter (Live tab → RPM), in the order the style button goes through.
  * The enum name is what gets saved, so entries can be reordered but not renamed.
  *
- * @param dieselMax end of the scale for a diesel; petrol engines get [MAX_RPM]; a red line set for the car can make both longer
+ * @param dieselMax end of the scale for a diesel; petrol engines get [PETROL_MAX]; a red line set for the car can make both longer
+ * @param animated moves by itself (flames, stars), not only with the revs
  */
-enum class RpmStyle(val label: String, val dieselMax: Int) {
+enum class RpmStyle(val label: String, val dieselMax: Int, val animated: Boolean = false) {
     BAVARIAN("Night cluster", 5500),
     GOLD("Gold", 5000),
-    MOBY_DICK("935 Moby Dick", 6000),
+    MOBY_DICK("935 Moby Dick", 5500),
     LED_RING("LED ring", 5000),
     IVORY("Vintage ivory", 5000),
     LED_DIAL("Dial + LEDs", 5000),
     CARBON("Carbon", 5500),
     LED_TURBINE("LED turbine", 5000),
-    WHITE_RACE("White race", 6000),
+    WHITE_RACE("White race", 5500),
     COCKPIT("Digital cockpit", 5000),
     LED_DOTS("LED dots", 5000),
     TITANIUM("Titanium", 5500),
-    HURACAN("Lamborghini", 6000),
-    FERRARI("Ferrari", 6000),
+    HURACAN("Lamborghini", 5000),
+    FERRARI("Ferrari", 5000),
     PORSCHE_992("Porsche 911", 5000),
-    PORSCHE_962("Porsche 962", 6000),
-    F1_1985("Formula 1 1985", 6000),
+    PORSCHE_962("Porsche 962", 5500),
+    F1_1985("Formula 1 1985", 5500),
     F40("Ferrari F40", 5000),
-    F50("Ferrari F50", 6000),
-    EB110("Bugatti EB110", 6000),
+    F50("Ferrari F50", 5500),
+    EB110("Bugatti EB110", 5500),
     COCKPIT_FAN("Violet cockpit", 5000),
-    COCKPIT_HORIZON("Horizon cockpit", 5000);
+    COCKPIT_HORIZON("Horizon cockpit", 5000),
+    STACK("Stack", 5500),
+    DRAGON_EYE("Dragon eye", 5000, animated = true),
+    VOLCANO("Volcano", 5500, animated = true),
+    COMET("Comet", 5000, animated = true),
+    NIGHT_RACER("Night racer", 5000),
+    AURORA("Aurora", 5500, animated = true),
+    MIAMI("Miami neon", 5000, animated = true);
 
     fun next(): RpmStyle = entries[(ordinal + 1) % entries.size]
     fun previous(): RpmStyle = entries[(ordinal + entries.size - 1) % entries.size]
 
     /** @param redline red line set for the car, null = typical for the engine type */
     fun scale(engine: EngineType, redline: Int? = null): RpmScale {
-        val normal = if (engine == EngineType.PETROL) MAX_RPM else dieselMax
+        val normal = if (engine == EngineType.PETROL) PETROL_MAX else dieselMax
         // At least 500 rpm of red zone, ending on a full thousand.
         val max = if (redline == null) normal else maxOf(normal, (redline + 500 + 999) / 1000 * 1000)
         return when (this) {
@@ -57,7 +65,11 @@ enum class RpmStyle(val label: String, val dieselMax: Int) {
             F40 -> RpmScale(0 to -118f, max to 118f)
             // Like the real one: 0 straight down, the free corner at the lower right.
             F50 -> RpmScale(0 to 180f, max to 405f)
-            EB110 -> RpmScale(0 to -138f, max to 112f)
+            EB110 -> RpmScale(0 to -135f, max to 95f)
+            // Idle is squeezed together at the bottom, the free corner is at the lower right.
+            STACK -> RpmScale(0 to 184f, 1000 to 210f, max to 454f)
+            NIGHT_RACER -> RpmScale(0 to 204f, max to 424f)
+            DRAGON_EYE, VOLCANO, COMET, AURORA, MIAMI -> RpmScale(0 to -135f, max to 135f)
             COCKPIT_FAN -> RpmScale(0 to -135f, max to 135f)
             COCKPIT_HORIZON -> RpmScale(0 to -90f, max to 90f)
             GOLD -> RpmScale(0 to -125f, max to 125f)
@@ -66,8 +78,8 @@ enum class RpmStyle(val label: String, val dieselMax: Int) {
     }
 
     companion object {
-        /** No scale goes further than this unless the car has its own red line. */
-        const val MAX_RPM = 6000
+        /** End of the scale for petrol engines, unless the car has a higher red line. */
+        const val PETROL_MAX = 7000
 
         fun byName(name: String?): RpmStyle = entries.firstOrNull { it.name == name } ?: BAVARIAN
     }
@@ -101,7 +113,7 @@ data class RpmZones(val warn: Int, val red: Int) {
 
         /** With a [redline] set for the car the amber zone keeps its usual length before it. */
         fun of(engine: EngineType, redline: Int? = null): RpmZones {
-            val usual = if (engine == EngineType.PETROL) RpmZones(warn = 5000, red = 5500) else RpmZones(warn = 3000, red = 4000)
+            val usual = if (engine == EngineType.PETROL) RpmZones(warn = 4500, red = 6000) else RpmZones(warn = 3000, red = 4000)
             return if (redline == null) usual else RpmZones(warn = redline - (usual.red - usual.warn), red = redline)
         }
     }

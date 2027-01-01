@@ -145,12 +145,12 @@ fun HillCompareScreen(hillId: Long, onBack: () -> Unit, onOpenRide: (Long) -> Un
         // Gear legend.
         if (cmp.gearRatios.size > 1) {
             Text(
-                "Gear (by RPM per km/h, lowest gear first):",
+                "Gear (km/h per 1000 rpm, lowest gear first):",
                 fontSize = 12.sp, color = AppColors.Dim,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 cmp.gearRatios.sortedDescending().forEachIndexed { i, r ->
-                    Text("● %.0f".format(r), color = gearColor(i), fontSize = 13.sp)
+                    Text("● %.0f".format(1000 / r), color = gearColor(i), fontSize = 13.sp)
                 }
             }
         }

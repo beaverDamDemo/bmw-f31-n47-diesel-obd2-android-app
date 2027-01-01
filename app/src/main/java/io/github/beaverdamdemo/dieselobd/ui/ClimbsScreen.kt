@@ -51,7 +51,7 @@ fun climbResult(c: ClimbStats): String = buildList {
 
 fun climbStyle(c: ClimbStats): String = buildList {
     c.avgRpm?.let { add("%.0f rpm".format(it)) }
-    c.rpmPerKmh?.let { add("%.0f rpm per km/h".format(it)) }
+    c.rpmPerKmh?.let { add("%.0f km/h per 1000 rpm".format(1000 / it)) }
     c.avgPedal?.let { add("pedal %.0f %%".format(it)) }
     if (c.fullThrottleS >= 1) add("full throttle ${formatDuration((c.fullThrottleS * 1000).toLong())}")
     c.richShare?.let { if (it >= 0.01) add("rich %.0f %%".format(it * 100)) }

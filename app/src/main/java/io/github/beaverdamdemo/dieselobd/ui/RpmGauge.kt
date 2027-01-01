@@ -23,7 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.beaverdamdemo.dieselobd.GaugeOptions
 import io.github.beaverdamdemo.dieselobd.ObdManager
 import io.github.beaverdamdemo.dieselobd.obd.EngineType
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
@@ -79,6 +82,14 @@ fun RpmGauge(
             sweep.animateTo(0f, tween(900, easing = FastOutSlowInEasing))
         }
     }
+    // Flames and stars need a clock; 20 steps per second are enough and spare the battery.
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(style.animated) {
+        while (style.animated) {
+            withFrameNanos { clock.floatValue = (it / 1_000_000 % 3_600_000) / 1000f }
+            delay(40)
+        }
+    }
     val cold by animateFloatAsState(coldness(extras.coolantC), tween(1500), label = "cold")
     val dark = if (options.nightDim) extras.darkness else 0f
     val extra = GaugeExtra.byName(options.extra)
@@ -95,10 +106,14 @@ fun RpmGauge(
         ) {
         // Two layers: the dial is kept as a picture (Offscreen), only the needle / digits are drawn every frame.
         Canvas(Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) { drawRpmFace(style, scale, zones) }
-        Canvas(Modifier.fillMaxSize().graphicsLayer()) { 
+        Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+            // Under the needle, like a number printed on the dial.
+            val gearOnTop = gearSpot(style).onTop
+            if (extras.gearsKnown && !gearOnTop) drawRpmGear(style, extras.gear)
             val s = sweep.value
             val v = maxOf(shown.value, s * scale.max)
-            drawRpmLive(style, scale, zones, v, peak.push(shown.value), hasValue || s > 0f)
+            drawRpmLive(style, scale, zones, v, peak.push(shown.value), hasValue || s > 0f, clock.floatValue)
+            if (extras.gearsKnown && gearOnTop) drawRpmGear(style, extras.gear)
         }
 
         val room = with(LocalDensity.current) { cornerRoom(this@BoxWithConstraints.maxWidth.toPx(), this@BoxWithConstraints.maxHeight.toPx()).toDp() } - 10.dp

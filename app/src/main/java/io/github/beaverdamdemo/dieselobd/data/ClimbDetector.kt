@@ -245,7 +245,7 @@ object ClimbDetector {
             v[Pids.LOAD.key]?.let { load.add(it, dt) }
             v[Pids.TIMING_ADV.key]?.let { timing.add(it, dt) }
             v[Pids.IAT.key]?.let { iat.add(it, dt) }
-            v[DerivedKeys.RPM_PER_KMH]?.let { ratios += it }
+            v[DerivedKeys.KMH_PER_1000]?.let { if (it > 0) ratios += 1000 / it }
             speedKmh(s)?.let { kmh ->
                 minKmh = min(minKmh ?: kmh, kmh)
                 if (kmh < STOPPED_KMH) stoppedS += dt

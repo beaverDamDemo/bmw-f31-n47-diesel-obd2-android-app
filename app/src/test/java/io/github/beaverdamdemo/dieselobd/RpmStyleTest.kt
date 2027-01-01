@@ -9,12 +9,18 @@ import org.junit.Test
 
 class RpmStyleTest {
     @Test
-    fun `scales end between 5000 and 6000 and show the red zone`() {
+    fun `diesel scales end at 5000 or 5500, petrol ones at 7000, and show the red zone`() {
         for (style in RpmStyle.entries) for (engine in EngineType.entries) {
             val max = style.scale(engine).max
-            assertTrue("$style $engine: $max", max in 5000..6000)
+            assertTrue("$style $engine: $max", if (engine == EngineType.PETROL) max == 7000 else max == 5000 || max == 5500)
             assertTrue("$style $engine", RpmZones.of(engine).red < max)
         }
+    }
+
+    @Test
+    fun `yellow and red zones`() {
+        assertEquals(RpmZones(3000, 4000), RpmZones.of(EngineType.DIESEL))
+        assertEquals(RpmZones(4500, 6000), RpmZones.of(EngineType.PETROL))
     }
 
     @Test

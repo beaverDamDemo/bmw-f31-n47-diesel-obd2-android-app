@@ -1002,18 +1002,18 @@ object ObdManager {
 
     // ------------------------------------------------------------------ recording
 
-    /** RPM per km/h for the Live screen and recording, and gear-change detection. */
+    /** km/h per 1000 rpm for the Live screen and recording, and gear-change detection. */
     private fun trackGear(updates: Map<String, LiveValue>) {
         val rpm = updates[Pids.RPM.key] ?: return
         val speed = updates[Pids.SPEED.key] ?: return // Both from this cycle, or they don't belong together.
-        if (speed.value >= GearShiftDetector.MIN_SPEED_KMH) {
-            _live.update { it + (DerivedKeys.RPM_PER_KMH to LiveValue(rpm.value / speed.value, speed.timeMs)) }
+        if (speed.value >= GearShiftDetector.MIN_SPEED_KMH && rpm.value > 0) {
+            _live.update { it + (DerivedKeys.KMH_PER_1000 to LiveValue(speed.value * 1000 / rpm.value, speed.timeMs)) }
         }
         val shift = shiftDetector.onReading(speed.timeMs, rpm.value, speed.value) ?: return
         _lastShift.value = shift
         if (_recording.value != null) pendingShifts += shift
         if (logPollingTraffic) {
-            appendNote("# Gear shift %s: %.0f → %.0f rpm per km/h".format(if (shift.direction > 0) "up" else "down", shift.fromRatio, shift.toRatio))
+            appendNote("# Gear shift %s: %.1f → %.1f km/h per 1000 rpm".format(if (shift.direction > 0) "up" else "down", 1000 / shift.fromRatio, 1000 / shift.toRatio))
         }
     }
 
